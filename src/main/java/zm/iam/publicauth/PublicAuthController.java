@@ -17,6 +17,7 @@ import zm.iam.publicauth.dto.LoginRequest;
 import zm.iam.publicauth.dto.PasswordResetConfirmDto;
 import zm.iam.publicauth.dto.PasswordResetRequestDto;
 import zm.iam.publicauth.dto.RegisterRequest;
+import zm.iam.publicauth.dto.ResendVerificationRequest;
 import zm.iam.publicauth.dto.TokenResponseDto;
 import zm.iam.publicauth.dto.VerifyEmailRequest;
 
@@ -81,6 +82,27 @@ public class PublicAuthController {
         // Tokens returned at top level (NOT wrapped in ApiResponse) to match the
         // FE contract (auth.service.js reads data.accessToken directly).
         return ResponseEntity.ok(tokens);
+    }
+
+    // ── /auth/verify-email/resend ────────────────────────────────
+    // The "send the code again" button on the verify page. Always 200, so the
+    // answer never says whether the address has an account; throttled like
+    // password reset, since each call sends an e-mail.
+
+    @PostMapping("/auth/verify-email/resend")
+    public ResponseEntity<ApiResponse<Void>> resendVerification(
+            @Valid @RequestBody ResendVerificationRequest req,
+            @RequestHeader(value = "Origin", required = false) String origin,
+            HttpServletRequest http) {
+        String realm = requireRealm(origin, req.appId());
+        String ip = clientIp(http);
+        if (rateLimiter.isBlocked("verify-resend", ip, req.email(), PublicAuthRateLimiter.VERIFY_RESEND_LIMIT)) {
+            throw new BusinessException(ErrorCode.RATE_LIMITED,
+                    "Too many code requests — try again later");
+        }
+        rateLimiter.recordAttempt("verify-resend", ip, req.email());
+        service.resendVerification(realm, req.email());
+        return ResponseEntity.ok(ApiResponse.ok(null));
     }
 
     // ── /users/login ─────────────────────────────────────────────

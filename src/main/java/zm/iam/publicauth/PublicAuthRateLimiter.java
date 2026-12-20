@@ -20,6 +20,7 @@ public class PublicAuthRateLimiter {
      *  provisioning because humans genuinely typo passwords + emails. */
     public static final int REGISTER_LIMIT = 10;
     public static final int PASSWORD_RESET_LIMIT = 5;
+    public static final int VERIFY_RESEND_LIMIT = 5;
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final Cache<String, AtomicInteger> ipCache;

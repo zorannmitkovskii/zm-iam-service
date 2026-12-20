@@ -122,6 +122,28 @@ public class PublicAuthService {
         return new TokenResponseDto(null, null, null, 0, "verified");
     }
 
+    // ── Verify email — send the code again ───────────────────────
+
+    /**
+     * A fresh code for a signup that is still waiting for one: the account
+     * exists and is not yet enabled. The new code is the one {@code verify}
+     * reads (the latest unconsumed). Anything else — no account, or one
+     * already verified — is a silent no-op, so the caller learns nothing
+     * about which addresses have accounts.
+     */
+    public void resendVerification(String realm, String email) {
+        Optional<UserRepresentation> maybe = keycloak.findUserByEmail(realm, email);
+        boolean waiting = maybe.isPresent() && !Boolean.TRUE.equals(maybe.get().isEnabled());
+        if (waiting) {
+            String code = codes.issue(realm, email, VerificationPurpose.EMAIL_VERIFY);
+            notifications.emailVerification(realm, email, code);
+        } else {
+            log.info("[PublicAuth] Verification resend for email={} realm={} — no pending signup, silent 200",
+                    email, realm);
+        }
+        audit.record(auditEvt(email, realm, "VERIFY_EMAIL_RESEND", waiting, Map.of()));
+    }
+
     // ── Login ─────────────────────────────────────────────────────
 
     public TokenResponseDto login(String realm, LoginRequest req) {
