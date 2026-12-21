@@ -15,5 +15,13 @@ public record ChangePasswordRequest(
         @NotBlank String currentPassword,
         @NotBlank @Size(min = 8) String newPassword,
         /** Optional — used if Origin header can't resolve to a realm. */
-        String appId
+        String appId,
+        /** The language (mk, sq, en) of the "your password was changed" email. Absent: English. */
+        String lang,
+        /**
+         * The caller's own session (the token's {@code sid}). Given, every
+         * other session of the account is signed out and this one stays.
+         * Absent, as in the temporary-password flow, no session is touched.
+         */
+        String keepSessionId
 ) {}

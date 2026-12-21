@@ -14,6 +14,7 @@ import org.keycloak.representations.idm.ProtocolMapperRepresentation;
 import org.keycloak.representations.idm.RealmRepresentation;
 import org.keycloak.representations.idm.RoleRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
+import org.keycloak.representations.idm.UserSessionRepresentation;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -297,6 +298,16 @@ public class KeycloakAdminApi {
             admin.realm(realmName).users().get(userId).resetPassword(cred);
             log.info("[KeycloakAdminApi] Reset password for user id={} realm='{}' (temporary={})",
                     userId, realmName, temporary);
+        }
+    }
+
+    /** Signs a user out everywhere except in {@code keepSessionId}. */
+    public void signOutOtherSessions(String realmName, String userId, String keepSessionId) {
+        try (Keycloak admin = session.client()) {
+            admin.realm(realmName).users().get(userId).getUserSessions().stream()
+                    .map(UserSessionRepresentation::getId)
+                    .filter(id -> !id.equals(keepSessionId))
+                    .forEach(id -> admin.realm(realmName).deleteSession(id, false));
         }
     }
 

@@ -32,6 +32,11 @@ public class LocalEmailAuthNotificationGateway implements AuthNotificationGatewa
         email.send(realm, toEmail, EmailSender.EmailTemplate.passwordResetCode(code, brandFor(realm)));
     }
 
+    @Override
+    public void passwordChanged(String realm, String toEmail, String lang) {
+        email.send(realm, toEmail, EmailSender.EmailTemplate.passwordChanged(brandFor(realm)));
+    }
+
     private static String brandFor(String realm) {
         return "event-app".equals(realm) ? "Ivy Events" : realm;
     }

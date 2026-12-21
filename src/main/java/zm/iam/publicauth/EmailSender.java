@@ -27,6 +27,14 @@ public interface EmailSender {
                     brand);
         }
 
+        public static EmailTemplate passwordChanged(String brand) {
+            return new EmailTemplate(
+                    "Your " + brand + " password was changed",
+                    "The password of your account was just changed. If this was not you, "
+                            + "choose \"Forgot password\" on the sign-in page right away.",
+                    brand);
+        }
+
         public static EmailTemplate passwordResetCode(String code, String brand) {
             return new EmailTemplate(
                     "Reset your " + brand + " password",

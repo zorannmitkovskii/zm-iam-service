@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Target-state gateway — emits a channel-agnostic notification event to
@@ -44,6 +45,15 @@ public class EventAuthNotificationGateway implements AuthNotificationGateway {
                 "reset:" + realm + ":" + toEmail + ":" + code);
     }
 
+    @Override
+    public void passwordChanged(String realm, String toEmail, String lang) {
+        Map<String, Object> params = new HashMap<>();
+        putLang(params, lang);
+        // Each change is news, so the key is the change and not the person.
+        publish("PASSWORD_CHANGED", realm, toEmail, params,
+                "changed:" + realm + ":" + UUID.randomUUID());
+    }
+
     /**
      * The code, and the language zm-notification-service writes the email
      * in. A blank language is left out: the template then stays English.
@@ -51,10 +61,14 @@ public class EventAuthNotificationGateway implements AuthNotificationGateway {
     private static Map<String, Object> params(String code, String lang) {
         Map<String, Object> params = new HashMap<>();
         params.put("code", code);
+        putLang(params, lang);
+        return params;
+    }
+
+    private static void putLang(Map<String, Object> params, String lang) {
         if (lang != null && !lang.isBlank()) {
             params.put("lang", lang.trim());
         }
-        return params;
     }
 
     private void publish(String template, String realm, String to,

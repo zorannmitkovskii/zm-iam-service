@@ -18,4 +18,12 @@ public interface AuthNotificationGateway {
 
     /** @param lang the person's language (mk, sq, en); null means English */
     void passwordReset(String realm, String toEmail, String code, String lang);
+
+    /**
+     * Tells the owner their password was changed, and what to do if it was not
+     * them. Never carries the password.
+     *
+     * @param lang the person's language (mk, sq, en); null means English
+     */
+    void passwordChanged(String realm, String toEmail, String lang);
 }

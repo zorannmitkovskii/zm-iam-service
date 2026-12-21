@@ -228,6 +228,25 @@ public class PublicAuthService {
         keycloak.removeUserAttribute(realm, user.getId(), MUST_CHANGE_PASSWORD_ATTR);
         audit.record(auditEvt(req.email(), realm, "CHANGE_PASSWORD", true,
                 Map.of("userId", user.getId())));
+        afterPasswordChange(realm, user.getId(), req);
+    }
+
+    /** The password is already changed, so neither of these may turn that into a failure. */
+    private void afterPasswordChange(String realm, String userId, ChangePasswordRequest req) {
+        if (req.keepSessionId() != null && !req.keepSessionId().isBlank()) {
+            try {
+                keycloak.signOutOtherSessions(realm, userId, req.keepSessionId());
+            } catch (RuntimeException e) {
+                log.warn("[PublicAuth] Other sessions of user={} realm={} were not signed out: {}",
+                        userId, realm, e.getMessage());
+            }
+        }
+        try {
+            notifications.passwordChanged(realm, req.email(), req.lang());
+        } catch (RuntimeException e) {
+            log.warn("[PublicAuth] No password-changed email for user={} realm={}: {}",
+                    userId, realm, e.getMessage());
+        }
     }
 
     // ── helpers ───────────────────────────────────────────────────
