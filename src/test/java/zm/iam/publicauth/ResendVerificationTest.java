@@ -58,7 +58,7 @@ class ResendVerificationTest {
         service.resendVerification(REALM, EMAIL);
 
         verify(codes).issue(REALM, EMAIL, VerificationPurpose.EMAIL_VERIFY);
-        verify(notifications).emailVerification(REALM, EMAIL, "654321");
+        verify(notifications).emailVerification(REALM, EMAIL, "654321", null);
     }
 
     @Test
@@ -69,7 +69,7 @@ class ResendVerificationTest {
         service.resendVerification(REALM, EMAIL);
 
         verify(codes, never()).issue(anyString(), anyString(), any());
-        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString());
+        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString(), any());
     }
 
     @Test
@@ -79,6 +79,16 @@ class ResendVerificationTest {
 
         service.resendVerification(REALM, EMAIL);
 
-        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString());
+        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("The new code is written in the language the person asked in")
+    void resendKeepsTheLanguage() {
+        when(keycloak.findUserByEmail(REALM, EMAIL)).thenReturn(Optional.of(user(false)));
+
+        service.resendVerification(REALM, EMAIL, "mk");
+
+        verify(notifications).emailVerification(REALM, EMAIL, "654321", "mk");
     }
 }

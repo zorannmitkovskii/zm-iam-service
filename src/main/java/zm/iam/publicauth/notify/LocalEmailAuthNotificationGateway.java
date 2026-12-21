@@ -21,12 +21,14 @@ public class LocalEmailAuthNotificationGateway implements AuthNotificationGatewa
     }
 
     @Override
-    public void emailVerification(String realm, String toEmail, String code) {
+    public void emailVerification(String realm, String toEmail, String code, String lang) {
+        // Only logs (see LoggingEmailSender): the language matters where the
+        // mail is really sent, in zm-notification-service.
         email.send(realm, toEmail, EmailSender.EmailTemplate.verificationCode(code, brandFor(realm)));
     }
 
     @Override
-    public void passwordReset(String realm, String toEmail, String code) {
+    public void passwordReset(String realm, String toEmail, String code, String lang) {
         email.send(realm, toEmail, EmailSender.EmailTemplate.passwordResetCode(code, brandFor(realm)));
     }
 

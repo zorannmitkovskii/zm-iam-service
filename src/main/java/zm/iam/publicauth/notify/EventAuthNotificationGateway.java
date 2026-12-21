@@ -33,15 +33,28 @@ public class EventAuthNotificationGateway implements AuthNotificationGateway {
     }
 
     @Override
-    public void emailVerification(String realm, String toEmail, String code) {
-        publish("EMAIL_VERIFICATION", realm, toEmail, Map.of("code", code),
+    public void emailVerification(String realm, String toEmail, String code, String lang) {
+        publish("EMAIL_VERIFICATION", realm, toEmail, params(code, lang),
                 "verify:" + realm + ":" + toEmail + ":" + code);
     }
 
     @Override
-    public void passwordReset(String realm, String toEmail, String code) {
-        publish("PASSWORD_RESET", realm, toEmail, Map.of("code", code),
+    public void passwordReset(String realm, String toEmail, String code, String lang) {
+        publish("PASSWORD_RESET", realm, toEmail, params(code, lang),
                 "reset:" + realm + ":" + toEmail + ":" + code);
+    }
+
+    /**
+     * The code, and the language zm-notification-service writes the email
+     * in. A blank language is left out: the template then stays English.
+     */
+    private static Map<String, Object> params(String code, String lang) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("code", code);
+        if (lang != null && !lang.isBlank()) {
+            params.put("lang", lang.trim());
+        }
+        return params;
     }
 
     private void publish(String template, String realm, String to,

@@ -18,8 +18,19 @@ public record RegisterRequest(
          * does not send it keeps working. {@link AccountType#ORGANIZER} is
          * refused.
          */
-        AccountType accountType
+        AccountType accountType,
+        /**
+         * The language of the screen the person used (mk, sq, en): the code
+         * email is written in it. Absent from older clients — then English.
+         */
+        String lang
 ) {
+
+    /** As before {@code lang} existed. */
+    public RegisterRequest(String email, String password, String firstName, String lastName,
+                           String appId, AccountType accountType) {
+        this(email, password, firstName, lastName, appId, accountType, null);
+    }
 
     public AccountType accountTypeOrDefault() {
         return accountType == null ? AccountType.PERSONAL : accountType;

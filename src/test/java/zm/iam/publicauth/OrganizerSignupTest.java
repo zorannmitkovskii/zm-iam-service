@@ -60,7 +60,7 @@ class OrganizerSignupTest {
                 .isInstanceOf(BusinessException.class);
 
         verify(keycloak, never()).createUser(anyString(), anyString(), any(), any(), anyBoolean());
-        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString());
+        verify(notifications, never()).emailVerification(anyString(), anyString(), anyString(), any());
     }
 
     @Test
@@ -70,7 +70,7 @@ class OrganizerSignupTest {
                 null, AccountType.PERSONAL));
 
         verify(keycloak).createUser(REALM, EMAIL, "Ана", "Ристеска", false);
-        verify(notifications).emailVerification(REALM, EMAIL, "123456");
+        verify(notifications).emailVerification(REALM, EMAIL, "123456", null);
     }
 
     @Test
@@ -95,5 +95,14 @@ class OrganizerSignupTest {
 
         verify(keycloak).setUserEnabled(REALM, USER_ID, true);
         verify(keycloak).addUserRealmRoles(REALM, USER_ID, List.of("USER"));
+    }
+
+    @Test
+    @DisplayName("The verification email follows the signup screen's language")
+    void signupLanguageReachesTheEmail() {
+        service.register(REALM, new RegisterRequest(EMAIL, "Password1!", "Ана", "Ристеска",
+                null, AccountType.PERSONAL, "sq"));
+
+        verify(notifications).emailVerification(REALM, EMAIL, "123456", "sq");
     }
 }

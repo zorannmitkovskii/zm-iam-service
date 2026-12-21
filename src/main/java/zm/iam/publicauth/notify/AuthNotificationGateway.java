@@ -13,7 +13,9 @@ package zm.iam.publicauth.notify;
  */
 public interface AuthNotificationGateway {
 
-    void emailVerification(String realm, String toEmail, String code);
+    /** @param lang the person's language (mk, sq, en); null means English */
+    void emailVerification(String realm, String toEmail, String code, String lang);
 
-    void passwordReset(String realm, String toEmail, String code);
+    /** @param lang the person's language (mk, sq, en); null means English */
+    void passwordReset(String realm, String toEmail, String code, String lang);
 }

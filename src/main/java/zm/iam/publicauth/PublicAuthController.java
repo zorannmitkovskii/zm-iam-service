@@ -101,7 +101,7 @@ public class PublicAuthController {
                     "Too many code requests — try again later");
         }
         rateLimiter.recordAttempt("verify-resend", ip, req.email());
-        service.resendVerification(realm, req.email());
+        service.resendVerification(realm, req.email(), req.lang());
         return ResponseEntity.ok(ApiResponse.ok(null));
     }
 

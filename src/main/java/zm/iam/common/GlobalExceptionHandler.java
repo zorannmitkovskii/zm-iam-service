@@ -15,6 +15,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -92,6 +93,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiResponse<ApiError>> handleNotFound(ResourceNotFoundException ex) {
         return build(ErrorCode.RESOURCE_NOT_FOUND, ex.getMessage());
+    }
+
+    /**
+     * An address IAM has no endpoint for. It used to fall to the catch-all:
+     * a 500 "Unexpected internal error", logged as an error, for what is a
+     * mistyped URL (production, 20.12).
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<ApiError>> handleNoEndpoint(NoResourceFoundException ex) {
+        return build(ErrorCode.RESOURCE_NOT_FOUND, "Not found");
     }
 
     @ExceptionHandler(DuplicateResourceException.class)

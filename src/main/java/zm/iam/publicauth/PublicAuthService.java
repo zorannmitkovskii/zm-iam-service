@@ -85,7 +85,7 @@ public class PublicAuthService {
         keycloak.resetUserPassword(realm, userId, req.password(), /* temporary */ false);
 
         String code = codes.issue(realm, req.email(), VerificationPurpose.EMAIL_VERIFY);
-        notifications.emailVerification(realm, req.email(), code);
+        notifications.emailVerification(realm, req.email(), code, req.lang());
 
         audit.record(auditEvt(req.email(), realm, "REGISTER", true,
                 Map.of("userId", userId)));
@@ -132,11 +132,16 @@ public class PublicAuthService {
      * about which addresses have accounts.
      */
     public void resendVerification(String realm, String email) {
+        resendVerification(realm, email, null);
+    }
+
+    /** As above, the email in {@code lang} (mk, sq, en; null is English). */
+    public void resendVerification(String realm, String email, String lang) {
         Optional<UserRepresentation> maybe = keycloak.findUserByEmail(realm, email);
         boolean waiting = maybe.isPresent() && !Boolean.TRUE.equals(maybe.get().isEnabled());
         if (waiting) {
             String code = codes.issue(realm, email, VerificationPurpose.EMAIL_VERIFY);
-            notifications.emailVerification(realm, email, code);
+            notifications.emailVerification(realm, email, code, lang);
         } else {
             log.info("[PublicAuth] Verification resend for email={} realm={} — no pending signup, silent 200",
                     email, realm);
@@ -169,7 +174,7 @@ public class PublicAuthService {
         Optional<UserRepresentation> maybe = keycloak.findUserByEmail(realm, req.email());
         if (maybe.isPresent()) {
             String code = codes.issue(realm, req.email(), VerificationPurpose.PASSWORD_RESET);
-            notifications.passwordReset(realm, req.email(), code);
+            notifications.passwordReset(realm, req.email(), code, req.lang());
         } else {
             log.info("[PublicAuth] Password reset requested for unknown email={} realm={} — silent 200",
                     req.email(), realm);
