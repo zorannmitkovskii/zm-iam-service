@@ -9,8 +9,10 @@ import jakarta.validation.constraints.Size;
 public record RegisterRequest(
         @NotBlank @Email String email,
         @NotBlank @Size(min = 8) String password,
-        String firstName,
-        String lastName,
+        /** Both names are required: Keycloak's user profile demands them, and
+         *  refuses the sign-in of an account without them. */
+        @NotBlank String firstName,
+        @NotBlank String lastName,
         /** Optional — used if Origin header can't resolve to a realm. */
         String appId,
         /**
