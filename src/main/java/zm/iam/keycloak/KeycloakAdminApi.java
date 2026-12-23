@@ -285,6 +285,29 @@ public class KeycloakAdminApi {
         }
     }
 
+    /**
+     * Enables a user WITHOUT marking the e-mail verified — unlike
+     * {@link #setUserEnabled}, which treats enabling as the end of
+     * verification. For realms that let an unconfirmed signup in
+     * ({@code iam.public-auth.unverified-login-realms}). Also drops a
+     * {@code VERIFY_EMAIL} required action, which would otherwise refuse the
+     * password grant with "Account is not fully set up".
+     */
+    public void enableUserKeepingEmailUnverified(String realmName, String userId) {
+        try (Keycloak admin = session.client()) {
+            UserRepresentation user = admin.realm(realmName).users().get(userId).toRepresentation();
+            user.setEnabled(true);
+            if (user.getRequiredActions() != null) {
+                user.setRequiredActions(user.getRequiredActions().stream()
+                        .filter(a -> !"VERIFY_EMAIL".equals(a))
+                        .toList());
+            }
+            admin.realm(realmName).users().get(userId).update(user);
+            log.info("[KeycloakAdminApi] User id={} enabled (e-mail still unverified) in realm '{}'",
+                    userId, realmName);
+        }
+    }
+
     /** Reset a user's password. {@code temporary=false} for public
      *  self-serve flows (register verification, password reset);
      *  {@code true} for admin-provisioned accounts that must change on

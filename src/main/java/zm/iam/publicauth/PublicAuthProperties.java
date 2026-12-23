@@ -5,7 +5,9 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Maps incoming public-auth requests to the Keycloak realm they target.
@@ -26,4 +28,20 @@ public class PublicAuthProperties {
 
     /** Explicit appId (from body) → realm. */
     private Map<String, String> appIdToRealm = new HashMap<>();
+
+    /**
+     * Realms where an e-mail signup is signed in straight away, before the
+     * address is confirmed: the account is created enabled (e-mail still
+     * unverified, the code still sent), and an older signup that never
+     * confirmed is let in at login. The app itself decides what needs a
+     * confirmed address (the token's {@code email_verified} claim).
+     *
+     * <p>Empty by default — every realm not named here keeps the old rule:
+     * no sign-in until the code is entered.
+     */
+    private Set<String> unverifiedLoginRealms = new HashSet<>();
+
+    public boolean allowsUnverifiedLogin(String realm) {
+        return realm != null && unverifiedLoginRealms.contains(realm);
+    }
 }

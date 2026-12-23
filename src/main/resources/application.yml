@@ -99,6 +99,11 @@ iam:
   public-auth:
     realm-client-ids:
       event-app: ${IAM_EVENT_APP_CLIENT_ID:eventFE}
+    # Realms whose e-mail signups are signed in before the code is entered
+    # (PublicAuthProperties#unverifiedLoginRealms). Only IvyEvents (event-app):
+    # it asks for the code only before publishing and paying. Every other realm
+    # keeps "no sign-in until verified". Comma-separated; empty turns it off.
+    unverified-login-realms: ${IAM_UNVERIFIED_LOGIN_REALMS:event-app}
 
   # Route public-auth emails through zm-notification-service (Kafka event)
   # instead of sending inline. Default false = inline EmailSender (safe where

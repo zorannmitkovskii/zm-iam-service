@@ -62,9 +62,12 @@ class PublicAuthApiIT {
         registry.add("iam.keycloak.admin-client-secret", () -> "dummy");
         registry.add("iam.keycloak.self-bootstrap-enabled", () -> "false");
         registry.add("iam.public-auth.app-id-to-realm.ivy", () -> REALM);
+        registry.add("iam.public-auth.app-id-to-realm.menu", () -> OTHER_REALM);
     }
 
     private static final String REALM = "event-app";
+    /** A realm not in iam.public-auth.unverified-login-realms (application.yml lists only event-app). */
+    private static final String OTHER_REALM = "menu-app";
     private static final String EMAIL = "nova@example.com";
 
     @Autowired MockMvc mockMvc;
@@ -123,14 +126,28 @@ class PublicAuthApiIT {
     // ── register ──────────────────────────────────────────────────
 
     @Test
-    @DisplayName("Register with valid data returns 200 and sends a code")
+    @DisplayName("Register in Ivy returns 200, the account can sign in at once, and the code is still sent")
     void registerSucceeds() throws Exception {
         postJson("/public/users/register", registerBody(EMAIL, "Ana", "Ristevska"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
-        verify(keycloak).createUser(REALM, EMAIL, "Ana", "Ristevska", false);
+        verify(keycloak).createUser(REALM, EMAIL, "Ana", "Ristevska", true);
+        verify(keycloak).addUserRealmRoles(REALM, "kc-1", java.util.List.of("USER"));
         verify(notifications).emailVerification(eq(REALM), eq(EMAIL), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("Register in any other realm keeps the account disabled until the code, as before")
+    void registerInOtherRealmWaitsForTheCode() throws Exception {
+        postJson("/public/users/register", """
+                {"email":"%s","password":"Password1!","firstName":"Ana","lastName":"Ristevska","appId":"menu"}
+                """.formatted(EMAIL))
+                .andExpect(status().isOk());
+
+        verify(keycloak).createUser(OTHER_REALM, EMAIL, "Ana", "Ristevska", false);
+        verify(keycloak, never()).addUserRealmRoles(anyString(), anyString(), any());
+        verify(notifications).emailVerification(eq(OTHER_REALM), eq(EMAIL), anyString(), any());
     }
 
     @Test
