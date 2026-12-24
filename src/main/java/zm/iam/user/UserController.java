@@ -71,6 +71,8 @@ public class UserController {
      * disabled ones). Role and attribute together page over the attribute and
      * then keep the holders of the role, so {@code nextFirst} and
      * {@code hasMore}, not the length of {@code users}, say whether to go on.
+     * The same holds for {@code search}, text in the name, e-mail or username:
+     * it pages over the matches and then keeps those the other filters allow.
      *
      * @param withRoles false skips the roles, which cost a Keycloak request per user
      */
@@ -80,15 +82,14 @@ public class UserController {
                                                  @RequestParam(required = false) String attribute,
                                                  @RequestParam(required = false) String value,
                                                  @RequestParam(required = false) Boolean enabled,
+                                                 @RequestParam(required = false) String search,
                                                  @RequestParam(defaultValue = "0") int first,
                                                  @RequestParam(defaultValue = "20") int max,
                                                  @RequestParam(defaultValue = "true") boolean withRoles) {
-        UserFilter filter = new UserFilter(role, attribute, value, enabled);
-        boolean checkRole = filter.role() != null && filter.attribute() != null;
-        List<UserView> page = users.page(realm, filter, first, max, withRoles || checkRole);
-        List<UserView> shown = checkRole
-                ? page.stream().filter(u -> u.realmRoles().contains(filter.role())).toList()
-                : page;
+        UserFilter filter = new UserFilter(role, attribute, value, enabled, search);
+        boolean check = filter.needsRoleCheck() || filter.search() != null;
+        List<UserView> page = users.page(realm, filter, first, max, withRoles || filter.needsRoleCheck());
+        List<UserView> shown = check ? page.stream().filter(filter::matches).toList() : page;
         return ApiResponse.ok(Map.of("users", shown,
                 "nextFirst", first + page.size(), "hasMore", page.size() >= max));
     }

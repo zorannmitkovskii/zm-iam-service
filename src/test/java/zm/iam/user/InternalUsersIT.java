@@ -289,6 +289,30 @@ class InternalUsersIT {
     }
 
     @Test
+    @DisplayName("Text search finds part of an e-mail and never leaves the organization or the role asked for")
+    void textSearch() throws Exception {
+        String word = "w" + UUID.randomUUID().toString().substring(0, 8);
+        String mine = "org-" + UUID.randomUUID();
+        String attribute = "\"attributes\":{\"orgId\":[\"%s\"]},\"realmRoles\":[\"%s\"]";
+        String owner = create("a." + word + ".1@example.mk", attribute.formatted(mine, "AGENCY"));
+        String member = create("b." + word + ".2@example.mk", attribute.formatted(mine, "AGENCY_MEMBER"));
+        String foreign = create("c." + word + ".3@example.mk", attribute.formatted("org-other", "AGENCY"));
+
+        assertThat(ids(ok(200, "GET", "?search=" + word, null))).containsExactlyInAnyOrder(owner, member, foreign);
+        assertThat(ids(ok(200, "GET", "?search=" + word.toUpperCase() + "%20.2@", null))).containsExactly(member);
+        assertThat(ids(ok(200, "GET", "?search=" + word + "&role=AGENCY", null)))
+                .containsExactlyInAnyOrder(owner, foreign);
+        String inMine = "?search=" + word + "&attribute=orgId&enabled=true&value=" + mine;
+        assertThat(ids(ok(200, "GET", inMine, null))).containsExactlyInAnyOrder(owner, member);
+        assertThat(ids(ok(200, "GET", inMine + "&role=AGENCY", null))).containsExactly(owner);
+        assertThat(ids(ok(200, "GET", "?search=nobody-" + word, null))).isEmpty();
+
+        JsonNode firstTwo = ok(200, "GET", "?max=2&search=" + word, null);
+        assertThat(firstTwo.path("hasMore").asBoolean()).isTrue();
+        assertThat(firstTwo.path("nextFirst").asInt()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("Lists and counts by role and by attribute, page by page")
     void listing() throws Exception {
         String org = "org-" + UUID.randomUUID();

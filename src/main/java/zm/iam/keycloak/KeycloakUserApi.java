@@ -252,6 +252,10 @@ public class KeycloakUserApi {
     }
 
     private static List<UserRepresentation> rows(RealmResource realm, UserFilter filter, int first, int max) {
+        if (filter.search() != null) {
+            // Keycloak drops every other condition here; the caller applies them.
+            return realm.users().search(filter.search(), first, max, false);
+        }
         if (filter.attribute() != null) {
             return realm.users().searchByAttributes(first, max, filter.enabled(), false, filter.query());
         }
