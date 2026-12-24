@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingRequestWrapper;
+import zm.iam.common.ClientIp;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -124,7 +125,7 @@ public class ProvisioningAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        String clientIp = clientIp(request);
+        String clientIp = ClientIp.of(request);
         String path = request.getRequestURI();
 
         if (rateLimiter.isBlocked(clientIp)) {
@@ -217,12 +218,6 @@ public class ProvisioningAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         return null;
-    }
-
-    private static String clientIp(HttpServletRequest req) {
-        String fwd = req.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(fwd)) return fwd.split(",")[0].trim();
-        return req.getRemoteAddr();
     }
 
     private void deny(HttpServletResponse response, int status, String message) throws IOException {

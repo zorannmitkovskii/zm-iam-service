@@ -7,10 +7,10 @@ import zm.iam.audit.AuditEvent;
 import zm.iam.audit.AuditService;
 import zm.iam.audit.TargetType;
 import zm.iam.common.exception.BusinessException;
-import zm.iam.common.exception.DuplicateResourceException;
 import zm.iam.common.exception.ErrorCode;
 import zm.iam.common.exception.ResourceNotFoundException;
 import zm.iam.keycloak.KeycloakAdminApi;
+import zm.iam.keycloak.KeycloakApiException;
 import zm.iam.publicauth.notify.AuthNotificationGateway;
 import zm.iam.publicauth.dto.ChangePasswordRequest;
 import zm.iam.publicauth.dto.LoginRequest;
@@ -31,7 +31,8 @@ import java.util.Optional;
  *
  * <p>Order-of-operations for register:
  * <ol>
- *   <li>Reject if user with same email exists in the resolved realm.</li>
+ *   <li>An address that already has an account gets the same answer as a new
+ *       one; its owner gets a mail saying so (IVA-3.4).</li>
  *   <li>Create the user DISABLED — a half-verified user shouldn't be
  *       able to log in.</li>
  *   <li>Set the password (non-temporary).</li>
@@ -55,6 +56,13 @@ public class PublicAuthService {
     /** Keycloak user attribute marking an account still on its
      *  provisioned temporary password. */
     private static final String MUST_CHANGE_PASSWORD_ATTR = "mustChangePassword";
+
+    /**
+     * Set at sign-up, while nobody has shown that the person who chose the
+     * password owns the address. Entering the code or resetting the password
+     * clears it; {@link UnconfirmedPasswordSweep} acts on what is left.
+     */
+    static final String PASSWORD_UNCONFIRMED_ATTR = "passwordUnconfirmed";
 
     private final KeycloakAdminApi keycloak;
     private final VerificationCodeService codes;
@@ -90,22 +98,34 @@ public class PublicAuthService {
     // ── Register ─────────────────────────────────────────────────
 
     public void register(String realm, RegisterRequest req) {
-        if (keycloak.findUserByEmail(realm, req.email()).isPresent()) {
-            audit.record(auditEvt(req.email(), realm, "REGISTER", false,
-                    Map.of("reason", "duplicate_email")));
-            throw new DuplicateResourceException(
-                    "A user with email '" + req.email() + "' already exists in realm '" + realm + "'");
-        }
+        // First, so that this refusal says nothing about the address either.
         if (req.isOrganizer()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "Agency accounts cannot be created through signup.");
+        }
+        if (keycloak.findUserByEmail(realm, req.email()).isPresent()) {
+            answerAsIfNew(realm, req);
+            return;
         }
 
         // Enabled at once only where the realm lets an unverified signup in;
         // everywhere else the account waits, disabled, for its code.
         boolean signInNow = props.allowsUnverifiedLogin(realm);
-        String userId = keycloak.createUser(realm, req.email(),
-                req.firstName(), req.lastName(), /* enabled */ signInNow);
+        String userId;
+        try {
+            userId = keycloak.createUser(realm, req.email(),
+                    req.firstName(), req.lastName(), /* enabled */ signInNow);
+        } catch (KeycloakApiException e) {
+            if (e.getStatus() != 409) throw e;
+            // Two sign-ups at the same moment: the other one was first.
+            answerAsIfNew(realm, req);
+            return;
+        }
+        if (signInNow) {
+            // Before the password, so there is never an unmarked one.
+            keycloak.patchUserAttributes(realm, userId,
+                    Map.of(PASSWORD_UNCONFIRMED_ATTR, List.of("true")), Map.of(), Map.of());
+        }
         keycloak.resetUserPassword(realm, userId, req.password(), /* temporary */ false);
         if (signInNow) {
             // The role verify-email would otherwise grant: without it the app
@@ -118,6 +138,23 @@ public class PublicAuthService {
 
         audit.record(auditEvt(req.email(), realm, "REGISTER", true,
                 Map.of("userId", userId)));
+    }
+
+    /**
+     * The address has an account. The caller learns nothing; the owner gets a
+     * mail with the way to sign in, as many times as a code would be sent.
+     */
+    private void answerAsIfNew(String realm, RegisterRequest req) {
+        boolean capped = !codes.mayIssue(req.email(), VerificationPurpose.ACCOUNT_EXISTS);
+        if (capped) {
+            logCapped(req.email(), realm, VerificationPurpose.ACCOUNT_EXISTS);
+        } else {
+            // The code itself is thrown away: the row is what the cap counts.
+            codes.issue(realm, req.email(), VerificationPurpose.ACCOUNT_EXISTS);
+            notifications.accountExists(realm, req.email(), req.lang());
+        }
+        audit.record(auditEvt(req.email(), realm, "REGISTER", false,
+                Map.of("reason", "duplicate_email", "noticeSent", !capped)));
     }
 
     // ── Verify email ─────────────────────────────────────────────
@@ -135,6 +172,8 @@ public class PublicAuthService {
         UserRepresentation user = keycloak.findUserByEmail(realm, req.email())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "User with email '" + req.email() + "' not found in realm '" + realm + "'"));
+        // Before the address counts as verified, or the sweep could step in between.
+        keycloak.removeUserAttribute(realm, user.getId(), PASSWORD_UNCONFIRMED_ATTR);
         keycloak.setUserEnabled(realm, user.getId(), true);
         keycloak.addUserRealmRoles(realm, user.getId(), List.of("USER"));
 
@@ -168,14 +207,28 @@ public class PublicAuthService {
     public void resendVerification(String realm, String email, String lang) {
         Optional<UserRepresentation> maybe = keycloak.findUserByEmail(realm, email);
         boolean waiting = maybe.isPresent() && isWaitingForCode(realm, maybe.get());
-        if (waiting) {
+        boolean capped = waiting && !codes.mayIssue(email, VerificationPurpose.EMAIL_VERIFY);
+        if (capped) {
+            logCapped(email, realm, VerificationPurpose.EMAIL_VERIFY);
+        } else if (waiting) {
             String code = codes.issue(realm, email, VerificationPurpose.EMAIL_VERIFY);
             notifications.emailVerification(realm, email, code, lang);
         } else {
             log.info("[PublicAuth] Verification resend for email={} realm={} — no pending signup, silent 200",
                     email, realm);
         }
-        audit.record(auditEvt(email, realm, "VERIFY_EMAIL_RESEND", waiting, Map.of()));
+        audit.record(auditEvt(email, realm, "VERIFY_EMAIL_RESEND", waiting && !capped,
+                capped ? Map.of("reason", "code_cap") : Map.of()));
+    }
+
+    /**
+     * The address has had its codes for this hour or day
+     * ({@link VerificationCodeService#mayIssue}). The answer to the caller
+     * stays the usual 200; no code is made and nothing is sent.
+     */
+    private static void logCapped(String email, String realm, VerificationPurpose purpose) {
+        log.warn("[PublicAuth] {} code for email={} realm={} not sent: hourly or daily cap reached",
+                purpose, zm.iam.audit.PiiMasker.maskEmail(email), realm);
     }
 
     /**
@@ -205,7 +258,7 @@ public class PublicAuthService {
             }
             audit.record(auditEvt(req.username(), realm, "LOGIN", false,
                     Map.of("keycloakStatus", e.getStatus())));
-            throw new BusinessException(ErrorCode.AUTHN_FAILED, "Invalid credentials");
+            throw authnFailed(e, "Invalid credentials");
         }
     }
 
@@ -266,7 +319,10 @@ public class PublicAuthService {
         // Deliberately do NOT reveal whether the email exists — always
         // return 200 to prevent user enumeration.
         Optional<UserRepresentation> maybe = keycloak.findUserByEmail(realm, req.email());
-        if (maybe.isPresent()) {
+        boolean capped = maybe.isPresent() && !codes.mayIssue(req.email(), VerificationPurpose.PASSWORD_RESET);
+        if (capped) {
+            logCapped(req.email(), realm, VerificationPurpose.PASSWORD_RESET);
+        } else if (maybe.isPresent()) {
             String code = codes.issue(realm, req.email(), VerificationPurpose.PASSWORD_RESET);
             notifications.passwordReset(realm, req.email(), code, req.lang());
         } else {
@@ -274,7 +330,7 @@ public class PublicAuthService {
                     req.email(), realm);
         }
         audit.record(auditEvt(req.email(), realm, "PASSWORD_RESET_REQUEST",
-                maybe.isPresent(), Map.of()));
+                maybe.isPresent() && !capped, capped ? Map.of("reason", "code_cap") : Map.of()));
     }
 
     // ── Password reset — confirm ─────────────────────────────────
@@ -290,9 +346,29 @@ public class PublicAuthService {
         UserRepresentation user = keycloak.findUserByEmail(realm, req.email())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "User with email '" + req.email() + "' not found in realm '" + realm + "'"));
+        // The code proved the address, so the password set now is its owner's.
+        keycloak.removeUserAttribute(realm, user.getId(), PASSWORD_UNCONFIRMED_ATTR);
         keycloak.resetUserPassword(realm, user.getId(), req.newPassword(), /* temporary */ false);
         audit.record(auditEvt(req.email(), realm, "PASSWORD_RESET_CONFIRM", true,
                 Map.of("userId", user.getId())));
+        signOutEverywhere(realm, user.getId());
+    }
+
+    /**
+     * A reset is how the owner of a mailbox takes an account back, from
+     * somebody who knew the old password or who signed up with their address
+     * before they did (IVA-3.5). The new password shuts that person out of
+     * signing in again; this ends the sessions they already hold, which would
+     * otherwise live on for as long as the refresh token does. The password
+     * is already changed, so a failure here is logged and not returned.
+     */
+    private void signOutEverywhere(String realm, String userId) {
+        try {
+            keycloak.signOutAllSessions(realm, userId);
+        } catch (RuntimeException e) {
+            log.warn("[PublicAuth] Sessions of user={} realm={} were not signed out after a password reset: {}",
+                    userId, realm, e.getMessage());
+        }
     }
 
     // ── Change password ──────────────────────────────────────────
@@ -313,7 +389,7 @@ public class PublicAuthService {
         } catch (KeycloakTokenClient.PasswordGrantException e) {
             audit.record(auditEvt(req.email(), realm, "CHANGE_PASSWORD", false,
                     Map.of("reason", "bad_current_password", "keycloakStatus", e.getStatus())));
-            throw new BusinessException(ErrorCode.AUTHN_FAILED, "Current password is incorrect");
+            throw authnFailed(e, "Current password is incorrect");
         }
         UserRepresentation user = keycloak.findUserByEmail(realm, req.email())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -344,6 +420,28 @@ public class PublicAuthService {
     }
 
     // ── helpers ───────────────────────────────────────────────────
+
+    /**
+     * The 401 for a refused password grant. Keycloak answering 4xx is its
+     * verdict on the password; anything else (unreachable, 5xx, an answer we
+     * cannot read) is no verdict, and gets the subclass so the sign-in limit
+     * does not count an outage as wrong guesses.
+     */
+    private static BusinessException authnFailed(KeycloakTokenClient.PasswordGrantException e, String message) {
+        boolean judged = e.getStatus() >= 400 && e.getStatus() < 500;
+        return judged ? new BusinessException(ErrorCode.AUTHN_FAILED, message)
+                      : new PasswordNotCheckedException(message);
+    }
+
+    /**
+     * The password was not checked at all. To the caller it is the same 401
+     * as a wrong password, as it always was; only the limiter tells them apart.
+     */
+    public static class PasswordNotCheckedException extends BusinessException {
+        public PasswordNotCheckedException(String message) {
+            super(ErrorCode.AUTHN_FAILED, message);
+        }
+    }
 
     private static BusinessException verifyOutcomeToException(VerificationCodeService.VerifyOutcome o) {
         return switch (o) {

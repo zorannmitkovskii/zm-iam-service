@@ -2,18 +2,20 @@ package zm.iam.publicauth.notify;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
+import zm.iam.publicauth.mail.ConditionalOnNotificationMode;
+import zm.iam.publicauth.mail.NotificationMode;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * Target-state gateway — emits a channel-agnostic notification event to
- * zm-notification-service over Kafka. Non-blocking: the auth flow fires the
- * event and returns; the notification service renders the template + sends.
+ * The old path, kept only as a way back until IVA-2.5 removes it: emits a
+ * notification event to zm-notification-service over Kafka. Active with
+ * {@code iam.notifications.mode=events}, or with no mode and
+ * {@code via-events=true}.
  *
  * <p>Payload is a plain map matching zm-notification-service's
  * {@code NotificationRequested} record (that consumer ignores type headers),
@@ -21,7 +23,7 @@ import java.util.UUID;
  */
 @Slf4j
 @Component
-@ConditionalOnProperty(prefix = "iam.notifications", name = "via-events", havingValue = "true")
+@ConditionalOnNotificationMode(NotificationMode.EVENTS)
 public class EventAuthNotificationGateway implements AuthNotificationGateway {
 
     private final KafkaTemplate<String, Object> kafka;
@@ -52,6 +54,15 @@ public class EventAuthNotificationGateway implements AuthNotificationGateway {
         // Each change is news, so the key is the change and not the person.
         publish("PASSWORD_CHANGED", realm, toEmail, params,
                 "changed:" + realm + ":" + UUID.randomUUID());
+    }
+
+    /**
+     * zm-notification-service has no such template and this path is only a
+     * way back, so nothing is sent; the person still gets the uniform answer.
+     */
+    @Override
+    public void accountExists(String realm, String toEmail, String lang) {
+        log.info("[Notify] No \"account exists\" mail on the events path, realm={}", realm);
     }
 
     /**

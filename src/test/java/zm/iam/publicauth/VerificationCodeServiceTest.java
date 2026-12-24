@@ -81,6 +81,44 @@ class VerificationCodeServiceTest {
                 .isEqualTo(VerificationCodeService.VerifyOutcome.NOT_FOUND);
     }
 
+    @Test
+    @DisplayName("The sixth code within an hour is refused; another purpose still has its own five")
+    void hourlyCap() {
+        for (int i = 0; i < VerificationCodeService.MAX_CODES_PER_HOUR; i++) {
+            assertThat(service.mayIssue("a@b.mk", VerificationPurpose.PASSWORD_RESET)).isTrue();
+            service.issue("event-app", "a@b.mk", VerificationPurpose.PASSWORD_RESET);
+        }
+        assertThat(service.mayIssue("a@b.mk", VerificationPurpose.PASSWORD_RESET)).isFalse();
+        assertThat(service.mayIssue("a@b.mk", VerificationPurpose.EMAIL_VERIFY)).isTrue();
+        assertThat(service.mayIssue("other@b.mk", VerificationPurpose.PASSWORD_RESET)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Ten codes spread over a day: the eleventh is refused although the last hour is quiet")
+    void dailyCap() {
+        for (int i = 0; i < VerificationCodeService.MAX_CODES_PER_DAY; i++) {
+            service.issue("event-app", "a@b.mk", VerificationPurpose.PASSWORD_RESET);
+            repo.latest().setCreatedAt(OffsetDateTime.now().minusHours(2 + i));
+        }
+        assertThat(service.mayIssue("a@b.mk", VerificationPurpose.PASSWORD_RESET)).isFalse();
+
+        // The oldest one leaves the day: room for one more.
+        repo.rows.get(repo.rows.size() - 1).setCreatedAt(OffsetDateTime.now().minusHours(25));
+        assertThat(service.mayIssue("a@b.mk", VerificationPurpose.PASSWORD_RESET)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Another spelling of the address is the same address: same cap, same code")
+    void addressIsCaseInsensitive() {
+        String code = null;
+        for (int i = 0; i < VerificationCodeService.MAX_CODES_PER_HOUR; i++) {
+            code = service.issue("event-app", i % 2 == 0 ? "Ana@B.mk" : "ana@b.mk", VerificationPurpose.PASSWORD_RESET);
+        }
+        assertThat(service.mayIssue(" ANA@b.mk", VerificationPurpose.PASSWORD_RESET)).isFalse();
+        assertThat(service.verify("ANA@B.MK", VerificationPurpose.PASSWORD_RESET, code))
+                .isEqualTo(VerificationCodeService.VerifyOutcome.OK);
+    }
+
     // ── Hand-rolled stub for the small surface the service uses. ──
 
     static class InMemoryRepo implements VerificationCodeRepository {

@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -151,15 +152,46 @@ class PublicAuthApiIT {
     }
 
     @Test
-    @DisplayName("Register with a taken e-mail returns 409")
-    void duplicateEmailIsRefused() throws Exception {
+    @DisplayName("Register with a taken e-mail answers exactly as with a new one, and writes to the owner")
+    void duplicateEmailLooksLikeANewOne() throws Exception {
+        String fresh = postJson("/public/users/register", registerBody("druga@example.com", "Ana", "Ristevska"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         when(keycloak.findUserByEmail(REALM, EMAIL)).thenReturn(Optional.of(existingUser()));
 
-        postJson("/public/users/register", registerBody(EMAIL, "Ana", "Ristevska"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.data.errorCode").value("DUPLICATE_RESOURCE"));
+        String taken = postJson("/public/users/register", registerBody(EMAIL, "Ana", "Ristevska"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        verify(keycloak, never()).createUser(anyString(), anyString(), any(), any(), anyBoolean());
+        assertThat(withoutTime(taken)).isEqualTo(withoutTime(fresh));
+        verify(keycloak, never()).createUser(anyString(), eq(EMAIL), any(), any(), anyBoolean());
+        verify(keycloak, never()).resetUserPassword(anyString(), eq("kc-1"), eq("Password1!"), eq(true));
+        verify(notifications).accountExists(eq(REALM), eq(EMAIL), any());
+        verify(notifications, never()).emailVerification(any(), eq(EMAIL), any(), any());
+    }
+
+    private static String withoutTime(String body) {
+        return body.replaceAll("\"timestamp\":\\s*(\"[^\"]*\"|[0-9.]+)", "");
+    }
+
+    @Test
+    @DisplayName("Lost the race to a parallel sign-up: the same answer too")
+    void parallelSignupLooksLikeANewOne() throws Exception {
+        when(keycloak.createUser(anyString(), eq(EMAIL), any(), any(), anyBoolean()))
+                .thenThrow(new zm.iam.keycloak.KeycloakApiException("exists", 409));
+
+        postJson("/public/users/register", registerBody(EMAIL, "Ana", "Ristevska")).andExpect(status().isOk());
+
+        verify(keycloak, never()).resetUserPassword(anyString(), anyString(), anyString(), anyBoolean());
+        verify(notifications).accountExists(eq(REALM), eq(EMAIL), any());
+    }
+
+    @Test
+    @DisplayName("The owner gets at most five of those mails an hour; the answer stays the same")
+    void accountExistsMailIsCapped() throws Exception {
+        when(keycloak.findUserByEmail(REALM, EMAIL)).thenReturn(Optional.of(existingUser()));
+        for (int i = 0; i < 7; i++) {
+            postJson("/public/users/register", registerBody(EMAIL, "Ana", "Ristevska")).andExpect(status().isOk());
+        }
+        verify(notifications, times(5)).accountExists(eq(REALM), eq(EMAIL), any());
     }
 
     @Test
@@ -230,6 +262,8 @@ class PublicAuthApiIT {
         confirmReset(code).andExpect(status().isOk());
 
         verify(keycloak).resetUserPassword(REALM, "kc-1", "NewPassword1!", false);
+        // Whoever held a session with the old password is signed out (IVA-3.5).
+        verify(keycloak).signOutAllSessions(REALM, "kc-1");
     }
 
     @Test
@@ -298,5 +332,186 @@ class PublicAuthApiIT {
         postJson("/public/auth/password-reset/request", body)
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.data.errorCode").value("RATE_LIMITED"));
+    }
+
+    @Test
+    @DisplayName("The sixth reset code within an hour: the same 200, but no code and no mail")
+    void sixthCodeInAnHourIsNotSent() throws Exception {
+        when(keycloak.findUserByEmail(REALM, EMAIL)).thenReturn(Optional.of(existingUser()));
+        String body = """
+                {"email":"%s","appId":"ivy"}
+                """.formatted(EMAIL);
+        for (int i = 0; i < VerificationCodeService.MAX_CODES_PER_HOUR; i++) {
+            postJson("/public/auth/password-reset/request", body).andExpect(status().isOk());
+        }
+        // The per-minute limit is a different rule; a real caller would simply wait a minute.
+        rateLimiter.reset();
+
+        postJson("/public/auth/password-reset/request", body)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(notifications, times(VerificationCodeService.MAX_CODES_PER_HOUR))
+                .passwordReset(eq(REALM), eq(EMAIL), anyString(), any());
+        assertThat(codeRepository.count()).isEqualTo(VerificationCodeService.MAX_CODES_PER_HOUR);
+    }
+
+    @Test
+    @DisplayName("The verify-email resend has the same hourly cap")
+    void resendIsCappedPerHour() throws Exception {
+        UserRepresentation waiting = existingUser();
+        waiting.setEmailVerified(false);
+        when(keycloak.findUserByEmail(REALM, EMAIL)).thenReturn(Optional.of(waiting));
+        String body = """
+                {"email":"%s","appId":"ivy"}
+                """.formatted(EMAIL);
+        for (int i = 0; i < VerificationCodeService.MAX_CODES_PER_HOUR; i++) {
+            postJson("/public/auth/verify-email/resend", body).andExpect(status().isOk());
+        }
+        rateLimiter.reset();
+
+        postJson("/public/auth/verify-email/resend", body).andExpect(status().isOk());
+
+        verify(notifications, times(VerificationCodeService.MAX_CODES_PER_HOUR))
+                .emailVerification(eq(REALM), eq(EMAIL), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("Entering a reset code is refused with 429 after 10 tries for one e-mail")
+    void resetConfirmIsRateLimited() throws Exception {
+        for (int i = 0; i < PublicAuthRateLimiter.CONFIRM_LIMIT; i++) {
+            confirmReset("000000").andExpect(status().isBadRequest());
+        }
+        confirmReset("000000")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.data.errorCode").value("RATE_LIMITED"));
+    }
+
+    @Test
+    @DisplayName("Entering a verification code is refused with 429 after 10 tries from one address")
+    void verifyEmailIsRateLimitedPerIp() throws Exception {
+        for (int i = 0; i < PublicAuthRateLimiter.CONFIRM_LIMIT; i++) {
+            postJson("/public/auth/verify-email", """
+                    {"email":"a%d@example.com","code":"000000","appId":"ivy"}
+                    """.formatted(i)).andExpect(status().isBadRequest());
+        }
+        postJson("/public/auth/verify-email", """
+                {"email":"fresh@example.com","code":"000000","appId":"ivy"}
+                """).andExpect(status().isTooManyRequests());
+    }
+
+    // ── sign-in guessing ──────────────────────────────────────────
+
+    private ResultActions login(String password, String... headers) throws Exception {
+        var request = post("/public/users/login").contentType(MediaType.APPLICATION_JSON).content("""
+                {"username":"%s","password":"%s","appId":"ivy"}
+                """.formatted(EMAIL, password));
+        for (int i = 0; i < headers.length; i += 2) request.header(headers[i], headers[i + 1]);
+        return mockMvc.perform(request);
+    }
+
+    private void wrongPasswordIsRefusedByKeycloak() {
+        when(tokens.passwordGrant(REALM, EMAIL, "wrong-pass"))
+                .thenThrow(new KeycloakTokenClient.PasswordGrantException("invalid_grant", 401));
+        when(tokens.passwordGrant(REALM, EMAIL, "Password1!")).thenReturn(
+                new KeycloakTokenClient.TokenResponse("access", "refresh", "id", 300, 1800, "Bearer"));
+    }
+
+    @Test
+    @DisplayName("After 10 wrong passwords the next sign-in is refused with 429, even with the right one")
+    void loginIsLockedAfterTenFailures() throws Exception {
+        wrongPasswordIsRefusedByKeycloak();
+        for (int i = 0; i < 10; i++) {
+            login("wrong-pass").andExpect(status().isUnauthorized());
+        }
+
+        login("Password1!")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.data.errorCode").value("RATE_LIMITED"));
+        // Keycloak is not even asked while the lock holds.
+        verify(tokens, never()).passwordGrant(REALM, EMAIL, "Password1!");
+    }
+
+    @Test
+    @DisplayName("The lock is temporary: once the window is over the right password signs in")
+    void loginWorksAgainAfterTheLock() throws Exception {
+        wrongPasswordIsRefusedByKeycloak();
+        for (int i = 0; i < 10; i++) login("wrong-pass");
+        login("Password1!").andExpect(status().isTooManyRequests());
+
+        rateLimiter.reset();   // what the end of the 15 minutes does (PublicAuthRateLimiterTest moves the clock)
+
+        login("Password1!")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("access"));
+    }
+
+    @Test
+    @DisplayName("A right password in between clears the account's failures")
+    void successInBetweenClearsFailures() throws Exception {
+        wrongPasswordIsRefusedByKeycloak();
+        for (int round = 0; round < 4; round++) {
+            for (int i = 0; i < 3; i++) login("wrong-pass", "X-Real-IP", "203.0.113." + round);
+            login("Password1!", "X-Real-IP", "203.0.113." + round).andExpect(status().isOk());
+        }
+        login("wrong-pass", "X-Real-IP", "203.0.113.200").andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("A forged X-Forwarded-For does not give a guesser a new counter per request")
+    void forgedForwardedForIsCountedOnTheRealAddress() throws Exception {
+        when(tokens.passwordGrant(eq(REALM), anyString(), eq("wrong-pass")))
+                .thenThrow(new KeycloakTokenClient.PasswordGrantException("invalid_grant", 401));
+        // Ten accounts, a different invented first address each time; the proxy
+        // appends the address it really saw, which is always the same one.
+        for (int i = 0; i < 10; i++) {
+            mockMvc.perform(post("/public/users/login").contentType(MediaType.APPLICATION_JSON)
+                            .header("X-Forwarded-For", "10.9.8." + i + ", 198.51.100.9")
+                            .content("""
+                                    {"username":"victim%d@example.com","password":"wrong-pass","appId":"ivy"}
+                                    """.formatted(i)))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        mockMvc.perform(post("/public/users/login").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "10.9.8.77, 198.51.100.9")
+                        .content("""
+                                {"username":"another@example.com","password":"wrong-pass","appId":"ivy"}
+                                """))
+                .andExpect(status().isTooManyRequests());
+        // Somebody else, from another address, is not affected.
+        mockMvc.perform(post("/public/users/login").contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Forwarded-For", "198.51.100.10")
+                        .content("""
+                                {"username":"another@example.com","password":"wrong-pass","appId":"ivy"}
+                                """))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("Keycloak being down is still a 401, but is not counted as wrong passwords")
+    void keycloakOutageDoesNotLockAnybody() throws Exception {
+        when(tokens.passwordGrant(REALM, EMAIL, "Password1!"))
+                .thenThrow(new KeycloakTokenClient.PasswordGrantException("Network failure", 0));
+        for (int i = 0; i < 15; i++) {
+            login("Password1!")
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.data.errorCode").value("AUTHN_FAILED"));
+        }
+    }
+
+    @Test
+    @DisplayName("Change password counts wrong current passwords on the same lock as sign-in")
+    void changePasswordSharesTheLoginLock() throws Exception {
+        wrongPasswordIsRefusedByKeycloak();
+        String body = """
+                {"email":"%s","currentPassword":"wrong-pass","newPassword":"NewPassword1!","appId":"ivy"}
+                """.formatted(EMAIL);
+        for (int i = 0; i < 10; i++) {
+            postJson("/public/users/change-password", body).andExpect(status().isUnauthorized());
+        }
+
+        postJson("/public/users/change-password", body).andExpect(status().isTooManyRequests());
+        login("Password1!").andExpect(status().isTooManyRequests());
     }
 }

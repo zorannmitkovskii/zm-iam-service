@@ -163,4 +163,127 @@ class RealmReconcilerTest {
         assertThat(created.getValue().getSsoSessionIdleTimeout()).isEqualTo(604800);
         assertThat(created.getValue().getSsoSessionMaxLifespan()).isEqualTo(2592000);
     }
+
+    // ── brute-force protection (IVA-3.2) ──────────────────────────
+
+    private static RealmSettings protection(Boolean bruteForce, Integer failureFactor, Integer waitIncrement,
+                                            Integer maxWait, Boolean revoke, Integer maxReuse) {
+        return new RealmSettings(null, null, null, null, null, null, null,
+                bruteForce, failureFactor, waitIncrement, maxWait, revoke, maxReuse);
+    }
+
+    @Test
+    @DisplayName("Brute-force protection declared, realm has it off → UPDATE that turns it on, never permanent")
+    void turnsOnBruteForceProtection() {
+        RealmRepresentation existing = new RealmRepresentation();
+        existing.setBruteForceProtected(false);
+        existing.setFailureFactor(30);            // Keycloak's defaults
+        existing.setWaitIncrementSeconds(60);
+        existing.setMaxFailureWaitSeconds(900);
+        when(api.findRealm("app")).thenReturn(Optional.of(existing));
+
+        List<ChangeEntry> changes = reconciler.reconcile(new RealmDeclaration(
+                "app", protection(true, 10, 900, 900, null, null), null, null, null, null));
+
+        ArgumentCaptor<RealmRepresentation> patch = ArgumentCaptor.forClass(RealmRepresentation.class);
+        verify(api).updateRealm(eq("app"), patch.capture());
+        assertThat(patch.getValue().isBruteForceProtected()).isTrue();
+        assertThat(patch.getValue().isPermanentLockout()).isFalse();
+        assertThat(patch.getValue().getFailureFactor()).isEqualTo(10);
+        assertThat(patch.getValue().getWaitIncrementSeconds()).isEqualTo(900);
+        assertThat(patch.getValue().getMaxFailureWaitSeconds()).isEqualTo(900);
+        assertThat(changes.get(0).details())
+                .contains("bruteForceProtected", "failureFactor", "waitIncrementSeconds")
+                .doesNotContain("maxFailureWaitSeconds", "revokeRefreshToken");
+    }
+
+    @Test
+    @DisplayName("Brute-force protection already as declared → SKIPPED")
+    void skipsMatchingBruteForceProtection() {
+        RealmRepresentation existing = new RealmRepresentation();
+        existing.setBruteForceProtected(true);
+        existing.setPermanentLockout(false);
+        existing.setFailureFactor(10);
+        existing.setWaitIncrementSeconds(900);
+        existing.setMaxFailureWaitSeconds(900);
+        when(api.findRealm("app")).thenReturn(Optional.of(existing));
+
+        List<ChangeEntry> changes = reconciler.reconcile(new RealmDeclaration(
+                "app", protection(true, 10, 900, 900, null, null), null, null, null, null));
+
+        verify(api, never()).updateRealm(any(), any());
+        assertThat(changes.get(0).action()).isEqualTo("SKIPPED");
+    }
+
+    @Test
+    @DisplayName("A realm somebody set to permanent lockout is put back to temporary")
+    void permanentLockoutIsUndone() {
+        RealmRepresentation existing = new RealmRepresentation();
+        existing.setBruteForceProtected(true);
+        existing.setPermanentLockout(true);
+        when(api.findRealm("app")).thenReturn(Optional.of(existing));
+
+        List<ChangeEntry> changes = reconciler.reconcile(new RealmDeclaration(
+                "app", protection(true, null, null, null, null, null), null, null, null, null));
+
+        ArgumentCaptor<RealmRepresentation> patch = ArgumentCaptor.forClass(RealmRepresentation.class);
+        verify(api).updateRealm(eq("app"), patch.capture());
+        assertThat(patch.getValue().isPermanentLockout()).isFalse();
+        assertThat(changes.get(0).details()).isEqualTo("permanentLockout");
+    }
+
+    @Test
+    @DisplayName("A new realm is created with brute-force protection and refresh-token rotation")
+    void createsRealmProtected() {
+        when(api.findRealm("app")).thenReturn(Optional.empty());
+
+        reconciler.reconcile(new RealmDeclaration(
+                "app", protection(true, 10, 900, 900, true, 0), null, null, null, null));
+
+        ArgumentCaptor<RealmRepresentation> created = ArgumentCaptor.forClass(RealmRepresentation.class);
+        verify(api).createRealm(created.capture());
+        assertThat(created.getValue().isBruteForceProtected()).isTrue();
+        assertThat(created.getValue().isPermanentLockout()).isFalse();
+        assertThat(created.getValue().getFailureFactor()).isEqualTo(10);
+        assertThat(created.getValue().getRevokeRefreshToken()).isTrue();
+        assertThat(created.getValue().getRefreshTokenMaxReuse()).isZero();
+    }
+
+    // ── refresh-token rotation (IVA-14.1) ─────────────────────────
+
+    @Test
+    @DisplayName("Rotation declared, realm reuses refresh tokens → UPDATE that writes both settings")
+    void turnsOnRefreshTokenRotation() {
+        RealmRepresentation existing = new RealmRepresentation();
+        existing.setRevokeRefreshToken(false);
+        existing.setRefreshTokenMaxReuse(0);      // already 0, as Keycloak ships it
+        when(api.findRealm("app")).thenReturn(Optional.of(existing));
+
+        List<ChangeEntry> changes = reconciler.reconcile(new RealmDeclaration(
+                "app", protection(null, null, null, null, true, 0), null, null, null, null));
+
+        ArgumentCaptor<RealmRepresentation> patch = ArgumentCaptor.forClass(RealmRepresentation.class);
+        verify(api).updateRealm(eq("app"), patch.capture());
+        assertThat(patch.getValue().getRevokeRefreshToken()).isTrue();
+        assertThat(patch.getValue().getRefreshTokenMaxReuse()).isZero();
+        // Nothing about brute force was declared, so nothing about it is sent.
+        assertThat(patch.getValue().isBruteForceProtected()).isNull();
+        assertThat(patch.getValue().isPermanentLockout()).isNull();
+        assertThat(changes.get(0).details()).isEqualTo("revokeRefreshToken");
+    }
+
+    @Test
+    @DisplayName("Rotation already as declared → SKIPPED")
+    void skipsMatchingRotation() {
+        RealmRepresentation existing = new RealmRepresentation();
+        existing.setRevokeRefreshToken(true);
+        existing.setRefreshTokenMaxReuse(0);
+        when(api.findRealm("app")).thenReturn(Optional.of(existing));
+
+        List<ChangeEntry> changes = reconciler.reconcile(new RealmDeclaration(
+                "app", protection(null, null, null, null, true, 0), null, null, null, null));
+
+        verify(api, never()).updateRealm(any(), any());
+        assertThat(changes.get(0).action()).isEqualTo("SKIPPED");
+    }
 }

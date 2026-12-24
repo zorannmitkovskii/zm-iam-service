@@ -41,6 +41,23 @@ public class PublicAuthProperties {
      */
     private Set<String> unverifiedLoginRealms = new HashSet<>();
 
+    /**
+     * Failed sign-ins (and failed "current password" checks) allowed for one
+     * account within {@link #loginLockMinutes}; the next try is refused with
+     * 429 until the window ends. Never a permanent lock.
+     */
+    private int loginMaxFailuresPerAccount = 10;
+
+    /**
+     * The same, counted on the caller's address over all accounts. Only safe
+     * while {@link zm.iam.common.ClientIp} sees the real client address: behind
+     * a proxy that hides it, everybody shares one counter.
+     */
+    private int loginMaxFailuresPerIp = 10;
+
+    /** Length of the window for the two limits above, in minutes. */
+    private int loginLockMinutes = 15;
+
     public boolean allowsUnverifiedLogin(String realm) {
         return realm != null && unverifiedLoginRealms.contains(realm);
     }

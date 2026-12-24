@@ -1,8 +1,9 @@
 name: Deploy IAM to DigitalOcean (Test)
 
-# Same shape as ivy-events-be/deploy-dev.yml — build image, push to Docker
-# Hub, SSH into the droplet, docker run against the shared ivy-net + env
-# file. The only IAM-specific additions are:
+# Same shape as ivy-events-be/deploy-dev.yml — tests, build image, push to
+# Docker Hub, SSH into the droplet, docker run against the shared ivy-net + env
+# file, wait for health, go back to the previous image if the new one does not
+# answer (IVA-7). The only IAM-specific additions are:
 #   1. Idempotent iam_db + iam_user bootstrap step on the shared Postgres.
 #   2. `environment: test` gate that requires a manual reviewer approval
 #      in GitHub UI before the deploy job runs.
@@ -13,21 +14,25 @@ on:
       - develop
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   build-and-push:
+    needs: tests
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Log in to Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
       - name: Build and Push
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           push: true
@@ -41,7 +46,7 @@ jobs:
     environment: test
     steps:
       - name: Deploy IAM (TEST)
-        uses: appleboy/ssh-action@v0.1.9
+        uses: appleboy/ssh-action@5f64c95280a8e7632da28096e00ccaecb296d200 # v0.1.9
         with:
           host: ${{ secrets.DROPLET_IP }}
           username: root
@@ -49,10 +54,54 @@ jobs:
           script: |
             set -e
 
-            echo "🔧 Ensure ivy-net network exists"
+            NEW_IMAGE=zmtechlabs/zm-iam-service:latest
+
+            # Memory (IVA-6.2): 768 MB x 55% = 422 MB heap, 346 MB left for
+            # everything outside the heap (prod measured 376 MB in total).
+            # No swap on top.
+            # Logs (IVA-6.3): 5 files of 20 MB, then the oldest is dropped.
+            start() {
+              docker run -d \
+                --name ivy-iam \
+                --network ivy-net \
+                --memory 768m \
+                --memory-swap 768m \
+                --log-opt max-size=20m \
+                --log-opt max-file=5 \
+                --env-file /opt/ivy-events/env/iam.env \
+                -p 127.0.0.1:8383:8383 \
+                -e SPRING_PROFILES_ACTIVE=test \
+                -e SERVER_PORT=8383 \
+                -e 'SPRING_APPLICATION_JSON={"iam.public-auth.origin-to-realm":{"test.ivyevents.mk":"event-app"}}' \
+                -e IAM_PROVISIONING_SECURITY_ENABLED=false \
+                -e IAM_NOTIFICATIONS_MODE=direct \
+                -e IAM_NOTIFICATIONS_VIA_EVENTS=true \
+                -e KAFKA_BOOTSTRAP=zm-kafka:9092 \
+                -e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=55 \
+                "$1"
+            }
+
+            # Up to 120 s (24 tries, 5 s apart) for the application to answer UP.
+            healthy() {
+              for i in $(seq 1 24); do
+                if curl -fs -m 4 -o /dev/null http://127.0.0.1:8383/actuator/health; then return 0; fi
+                sleep 5
+              done
+              return 1
+            }
+
+            echo "Ensure ivy-net network exists"
+            # IAM sends the sign-up and password codes itself (IVA-2) and refuses to
+            # start without the mail key. Checked before the running container is
+            # touched.
+            grep -q '^ZEPTO_TOKEN=.' /opt/ivy-events/env/iam.env || {
+              echo "ZEPTO_TOKEN is missing in /opt/ivy-events/env/iam.env, nothing was changed"
+              exit 1
+            }
+
             docker network inspect ivy-net >/dev/null 2>&1 || docker network create ivy-net
 
-            echo "🗄️ Ensure iam_db + iam_user exist on shared Postgres"
+            echo "Ensure iam_db + iam_user exist on shared Postgres"
             # Idempotent — never touches an existing role/database, only
             # creates what's missing. Safe to re-run on every deploy.
             # psql :'var' substitution does NOT work inside DO $$ ... $$
@@ -71,27 +120,28 @@ jobs:
             WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'iam_db')\gexec
             SQL
 
-            echo "⬇️ Pull latest IAM image"
-            docker pull zmtechlabs/zm-iam-service:latest
+            docker pull "$NEW_IMAGE"
 
-            echo "🛑 Stop IAM (test)"
+            # The running image by id: a moved tag cannot change what we go back to.
+            PREVIOUS=$(docker inspect -f '{{.Image}}' ivy-iam 2>/dev/null || true)
             docker stop ivy-iam || true
-
-            echo "🗑 Remove old container (test)"
             docker rm ivy-iam || true
 
-            echo "🚀 Start IAM (test)"
-            docker run -d \
-              --name ivy-iam \
-              --network ivy-net \
-              --env-file /opt/ivy-events/env/iam.env \
-              -p 127.0.0.1:8383:8383 \
-              -e SPRING_PROFILES_ACTIVE=test \
-              -e SERVER_PORT=8383 \
-              -e 'SPRING_APPLICATION_JSON={"iam.public-auth.origin-to-realm":{"test.ivyevents.mk":"event-app"}}' \
-              -e IAM_PROVISIONING_SECURITY_ENABLED=false \
-              -e IAM_NOTIFICATIONS_VIA_EVENTS=true \
-              -e KAFKA_BOOTSTRAP=zm-kafka:9092 \
-              zmtechlabs/zm-iam-service:latest
+            if start "$NEW_IMAGE" && healthy; then
+              echo "ivy-iam is up on $NEW_IMAGE"
+              exit 0
+            fi
 
-            echo "✅ IAM (test) deployed successfully"
+            echo "The new version does not answer. Its log stays in the stopped container ivy-iam-failed."
+            docker rm ivy-iam-failed >/dev/null 2>&1 || true
+            docker update --restart=no ivy-iam || true
+            docker stop ivy-iam || true
+            docker rename ivy-iam ivy-iam-failed || true
+
+            if [ -n "$PREVIOUS" ]; then
+              echo "Going back to the previous version"
+              start "$PREVIOUS"
+              healthy && echo "The previous version is running again" || echo "THE PREVIOUS VERSION DOES NOT ANSWER EITHER"
+            fi
+            # Database migrations are not undone: the previous version must be able to read them.
+            exit 1

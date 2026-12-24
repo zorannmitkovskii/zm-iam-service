@@ -8,5 +8,10 @@ package zm.iam.publicauth;
  */
 public enum VerificationPurpose {
     EMAIL_VERIFY,
-    PASSWORD_RESET
+    PASSWORD_RESET,
+    /**
+     * Not a code anybody enters: one row per "you already have an account"
+     * mail, so those are capped per address like the codes are (IVA-3.4).
+     */
+    ACCOUNT_EXISTS
 }

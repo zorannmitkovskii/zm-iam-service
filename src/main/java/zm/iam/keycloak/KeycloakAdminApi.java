@@ -73,6 +73,9 @@ public class KeycloakAdminApi {
             admin.realms().create(representation);
             log.info("[KeycloakAdminApi] Created realm '{}'", representation.getRealm());
         }
+        // Without the master `admin` role (IVA-9.5) the rights over this realm
+        // are ones Keycloak has just granted; the token in hand predates them.
+        session.refreshRights();
     }
 
     /** Partial update — Keycloak's PUT on realm merges non-null fields,
@@ -324,6 +327,43 @@ public class KeycloakAdminApi {
         }
     }
 
+    /**
+     * Ids of the users that carry {@code attribute=value} and have a verified
+     * e-mail. Reads the matches page by page; Keycloak cannot filter on both.
+     */
+    public List<String> verifiedUserIdsWithAttribute(String realmName, String attribute, String value) {
+        int page = 100;
+        List<String> ids = new ArrayList<>();
+        try (Keycloak admin = session.client()) {
+            for (int first = 0; ; first += page) {
+                List<UserRepresentation> hits = admin.realm(realmName).users()
+                        .searchByAttributes(first, page, null, true, attribute + ":" + value);
+                hits.stream().filter(u -> Boolean.TRUE.equals(u.isEmailVerified()))
+                        .map(UserRepresentation::getId).forEach(ids::add);
+                if (hits.size() < page) return ids;
+            }
+        }
+    }
+
+    /** Deletes the user's password; other ways of signing in stay. */
+    public void removeUserPassword(String realmName, String userId) {
+        try (Keycloak admin = session.client()) {
+            UserResource user = admin.realm(realmName).users().get(userId);
+            user.credentials().stream()
+                    .filter(c -> CredentialRepresentation.PASSWORD.equals(c.getType()))
+                    .forEach(c -> user.removeCredential(c.getId()));
+            log.info("[KeycloakAdminApi] Removed the password of user id={} in realm '{}'", userId, realmName);
+        }
+    }
+
+    /** Signs a user out everywhere: every session and its refresh tokens end. */
+    public void signOutAllSessions(String realmName, String userId) {
+        try (Keycloak admin = session.client()) {
+            admin.realm(realmName).users().get(userId).logout();
+            log.info("[KeycloakAdminApi] Signed out every session of user id={} in realm '{}'", userId, realmName);
+        }
+    }
+
     /** Signs a user out everywhere except in {@code keepSessionId}. */
     public void signOutOtherSessions(String realmName, String userId, String keepSessionId) {
         try (Keycloak admin = session.client()) {
@@ -361,7 +401,14 @@ public class KeycloakAdminApi {
                     : new HashMap<>(user.getAttributes());
 
             if (set != null) {
-                set.forEach((key, values) -> attributes.put(key, new ArrayList<>(values)));
+                // Setting an attribute to nothing takes it off the user.
+                set.forEach((key, values) -> {
+                    if (values == null || values.isEmpty()) {
+                        attributes.remove(key);
+                    } else {
+                        attributes.put(key, new ArrayList<>(values));
+                    }
+                });
             }
             if (append != null) {
                 append.forEach((key, values) -> {
@@ -438,9 +485,14 @@ public class KeycloakAdminApi {
      * this method never deletes a built-in, and username/email/firstName/
      * lastName are Keycloak's own.
      *
-     * @return the names actually added, empty when the profile already had them
+     * <p>An attribute in {@code lists} may hold several values. One declared
+     * before as single-valued is widened; none is ever narrowed, because
+     * Keycloak would then refuse the users who already hold two.
+     *
+     * @return the names added or widened, empty when the profile already fits
      */
-    public List<String> ensureUserProfileAttributes(String realmName, List<String> attributeNames) {
+    public List<String> ensureUserProfileAttributes(String realmName, List<String> attributeNames,
+                                                    Set<String> lists) {
         if (attributeNames == null || attributeNames.isEmpty()) {
             return List.of();
         }
@@ -458,10 +510,17 @@ public class KeycloakAdminApi {
 
             List<String> added = new ArrayList<>();
             for (String name : attributeNames) {
+                boolean list = lists.contains(name);
                 if (existing.contains(name)) {
+                    if (!list) continue;
+                    UPAttribute current = attributes.stream()
+                            .filter(a -> name.equals(a.getName())).findFirst().orElseThrow();
+                    if (current.isMultivalued()) continue;
+                    current.setMultivalued(true);
+                    added.add(name);
                     continue;
                 }
-                attributes.add(declare(name));
+                attributes.add(declare(name, list));
                 added.add(name);
             }
 
@@ -484,10 +543,10 @@ public class KeycloakAdminApi {
      * sets, so a validation rule here would reject a perfectly good write from
      * a service and be invisible until it did.
      */
-    private static UPAttribute declare(String name) {
+    private static UPAttribute declare(String name, boolean list) {
         UPAttribute attribute = new UPAttribute();
         attribute.setName(name);
-        attribute.setMultivalued(false);
+        attribute.setMultivalued(list);
 
         UPAttributePermissions permissions = new UPAttributePermissions();
         permissions.setView(Set.of("admin", "user"));

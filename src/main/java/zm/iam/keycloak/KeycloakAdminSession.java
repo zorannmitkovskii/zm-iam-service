@@ -101,6 +101,13 @@ public class KeycloakAdminSession {
                 .build();
     }
 
+    /** Drops the cached admin token. Called after creating a realm: Keycloak
+     *  gives the creator rights over the new realm, but only a token issued
+     *  afterwards carries them. */
+    void refreshRights() {
+        tokenCache.invalidate();
+    }
+
     /** Test/observability hook — exposes token cache so a probe or an
      *  integration test can force a refresh check. NOT wired to any
      *  external endpoint. */

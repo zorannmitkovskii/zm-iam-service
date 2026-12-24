@@ -3,9 +3,13 @@ package zm.iam.provisioning.reconcile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import zm.iam.keycloak.KeycloakAdminApi;
+import zm.iam.provisioning.dto.ProtocolMapperDeclaration;
+import zm.iam.provisioning.dto.RealmDeclaration;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Declares a manifest's {@code userProfileAttributes} on the realm.
@@ -38,12 +42,13 @@ public class UserProfileReconciler {
         this.keycloak = keycloak;
     }
 
-    public List<ChangeEntry> reconcile(String realmName, List<String> declared) {
+    public List<ChangeEntry> reconcile(RealmDeclaration realm) {
+        List<String> declared = realm.userProfileAttributes();
         if (declared == null || declared.isEmpty()) {
             return List.of();
         }
 
-        List<String> added = keycloak.ensureUserProfileAttributes(realmName, declared);
+        List<String> added = keycloak.ensureUserProfileAttributes(realm.name(), declared, lists(realm));
 
         List<ChangeEntry> changes = new ArrayList<>();
         for (String name : declared) {
@@ -52,5 +57,19 @@ public class UserProfileReconciler {
                     : ChangeEntry.skipped("userProfileAttribute", name));
         }
         return changes;
+    }
+
+    /**
+     * The attributes a mapper puts in the token as a list. Declared
+     * single-valued, Keycloak refused a user's second {@code packages} value.
+     */
+    private static Set<String> lists(RealmDeclaration realm) {
+        if (realm.clients() == null) return Set.of();
+        return realm.clients().stream()
+                .filter(client -> client.protocolMappers() != null)
+                .flatMap(client -> client.protocolMappers().stream())
+                .filter(mapper -> Boolean.TRUE.equals(mapper.multivalued()))
+                .map(ProtocolMapperDeclaration::userAttribute)
+                .collect(Collectors.toSet());
     }
 }

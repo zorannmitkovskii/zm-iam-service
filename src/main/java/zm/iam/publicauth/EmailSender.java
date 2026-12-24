@@ -35,6 +35,14 @@ public interface EmailSender {
                     brand);
         }
 
+        public static EmailTemplate accountExists(String brand) {
+            return new EmailTemplate(
+                    "You already have an account at " + brand,
+                    "Somebody tried to sign up with this address, and it already has an account. "
+                            + "If it was you, sign in or choose \"Forgot password\".",
+                    brand);
+        }
+
         public static EmailTemplate passwordResetCode(String code, String brand) {
             return new EmailTemplate(
                     "Reset your " + brand + " password",

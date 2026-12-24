@@ -22,4 +22,16 @@ class GlobalExceptionHandlerTest {
         // Nothing about the server's internals goes back to the caller.
         assertThat(response.getBody().getData().detail()).isNull();
     }
+
+    @Test
+    @DisplayName("An unexpected error tells the caller nothing about what broke")
+    void unexpectedErrorCarriesNoInternals() {
+        var response = handler.handleUnexpected(
+                new IllegalStateException("could not execute statement [ERROR: relation \"verification_codes\"]"));
+
+        assertThat(response.getStatusCode().value()).isEqualTo(500);
+        assertThat(response.getBody().getData().message()).isEqualTo("Unexpected internal error");
+        assertThat(response.getBody().getData().detail()).isNull();
+        assertThat(response.getBody().getMessage()).doesNotContain("verification_codes");
+    }
 }

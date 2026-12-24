@@ -26,9 +26,9 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
-  # Kafka producer — only used when iam.notifications.via-events=true. Lazy:
-  # no connection is made until an event is actually published, so IAM boots
-  # fine in environments without Kafka (via-events stays false there).
+  # Kafka producer — only used with iam.notifications.mode=events (the old
+  # path). Lazy: no connection is made until an event is actually published,
+  # so IAM boots fine without Kafka.
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     producer:
@@ -41,7 +41,10 @@ server:
   port: ${SERVER_PORT:8383}
   shutdown: graceful
   error:
-    include-message: always
+    # never: the text of an exception that reaches Spring's own error page can
+    # name classes, SQL or hosts. Errors IAM means to explain go through
+    # GlobalExceptionHandler with a message written for the caller.
+    include-message: never
     include-binding-errors: always
 
 management:
@@ -93,6 +96,9 @@ iam:
   security:
     internal:
       issuer-uri: ${IAM_INTERNAL_ISSUER_URI:}
+      # Where to read the keys when the issuer address cannot be reached from
+      # here (local docker). Empty: found through the issuer, as before.
+      jwk-set-uri: ${IAM_INTERNAL_JWK_SET_URI:}
 
   # ── Public-auth: realm → public Keycloak client for the ROPC (password)
   #    grant. The client MUST have "Direct Access Grants" enabled in Keycloak.
@@ -104,12 +110,34 @@ iam:
     # it asks for the code only before publishing and paying. Every other realm
     # keeps "no sign-in until verified". Comma-separated; empty turns it off.
     unverified-login-realms: ${IAM_UNVERIFIED_LOGIN_REALMS:event-app}
+    # Sign-in guessing (IVA-3.2): this many wrong passwords for one account,
+    # or from one address, within the window, and the next try gets 429 until
+    # the window ends. Temporary by design. The per-IP limit is only right
+    # while the edge proxy passes the real client address (X-Real-IP, see
+    # zm.iam.common.ClientIp); if every request arrives from the proxy's own
+    # address, raise it, or everybody shares one counter.
+    login-max-failures-per-account: ${IAM_LOGIN_MAX_FAILURES_PER_ACCOUNT:10}
+    login-max-failures-per-ip: ${IAM_LOGIN_MAX_FAILURES_PER_IP:10}
+    login-lock-minutes: ${IAM_LOGIN_LOCK_MINUTES:15}
 
-  # Route public-auth emails through zm-notification-service (Kafka event)
-  # instead of sending inline. Default false = inline EmailSender (safe where
-  # Kafka isn't deployed yet); set true where Kafka + the service are live.
+  # How public-auth mails (verification code, reset code, "password changed")
+  # leave IAM:
+  #   direct  durable queue in iam_db, sent straight to ZeptoMail (production)
+  #   log     written to the log, nothing sent (local work, tests; refused in prod)
+  #   events  Kafka event to zm-notification-service (old path, a way back only)
+  # No mode set: via-events=true means events, otherwise log.
   notifications:
+    mode: ${IAM_NOTIFICATIONS_MODE:}
     via-events: ${IAM_NOTIFICATIONS_VIA_EVENTS:false}
+    zepto:
+      # From the environment only, never a default here: this repository is
+      # public. With mode=direct and no token the service does not start.
+      token: ${ZEPTO_TOKEN:}
+      from-address: ${ZEPTO_FROM_ADDRESS:noreply@ivyevents.mk}
+      from-name: ${ZEPTO_FROM_NAME:Ivy Events}
+      base-url: ${ZEPTO_BASE_URL:https://api.zeptomail.eu}
+    queue:
+      delay-ms: ${IAM_MAIL_QUEUE_DELAY_MS:5000}
 
 # Topic zm-notification-service consumes.
 notification:

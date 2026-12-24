@@ -53,6 +53,7 @@ class UnverifiedLoginRealmTest {
     void setUp() {
         keycloak = mock(KeycloakAdminApi.class);
         codes = mock(VerificationCodeService.class);
+        when(codes.mayIssue(anyString(), any())).thenReturn(true);
         notifications = mock(AuthNotificationGateway.class);
         tokens = mock(KeycloakTokenClient.class);
         PublicAuthProperties props = new PublicAuthProperties();

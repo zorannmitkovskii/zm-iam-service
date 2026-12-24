@@ -1,17 +1,17 @@
 package zm.iam.publicauth.notify;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import zm.iam.publicauth.EmailSender;
+import zm.iam.publicauth.mail.ConditionalOnNotificationMode;
+import zm.iam.publicauth.mail.NotificationMode;
 
 /**
- * Fallback gateway — renders + sends inline via {@link EmailSender}. Used
- * until an environment has Kafka + zm-notification-service running. Active
- * unless {@code iam.notifications.via-events=true}.
+ * Writes the mail to the log via {@link EmailSender} and sends nothing. For
+ * local work and tests: {@code iam.notifications.mode=log} (the default).
+ * Refused in the prod profile, see {@code NotificationModeGuard}.
  */
 @Component
-@ConditionalOnProperty(prefix = "iam.notifications", name = "via-events",
-        havingValue = "false", matchIfMissing = true)
+@ConditionalOnNotificationMode(NotificationMode.LOG)
 public class LocalEmailAuthNotificationGateway implements AuthNotificationGateway {
 
     private final EmailSender email;
@@ -23,7 +23,7 @@ public class LocalEmailAuthNotificationGateway implements AuthNotificationGatewa
     @Override
     public void emailVerification(String realm, String toEmail, String code, String lang) {
         // Only logs (see LoggingEmailSender): the language matters where the
-        // mail is really sent, in zm-notification-service.
+        // mail is really sent, in DirectAuthNotificationGateway.
         email.send(realm, toEmail, EmailSender.EmailTemplate.verificationCode(code, brandFor(realm)));
     }
 
@@ -35,6 +35,11 @@ public class LocalEmailAuthNotificationGateway implements AuthNotificationGatewa
     @Override
     public void passwordChanged(String realm, String toEmail, String lang) {
         email.send(realm, toEmail, EmailSender.EmailTemplate.passwordChanged(brandFor(realm)));
+    }
+
+    @Override
+    public void accountExists(String realm, String toEmail, String lang) {
+        email.send(realm, toEmail, EmailSender.EmailTemplate.accountExists(brandFor(realm)));
     }
 
     private static String brandFor(String realm) {

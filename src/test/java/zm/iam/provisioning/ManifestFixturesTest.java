@@ -46,6 +46,13 @@ class ManifestFixturesTest {
         assertThat(violations).isEmpty();
         assertThat(m.serviceId()).isEqualTo("ivy-events-be");
         assertThat(m.realms()).hasSize(2);
+        var settings = m.realms().get(0).settings();
+        assertThat(settings.bruteForceProtected()).isTrue();
+        assertThat(settings.failureFactor()).isEqualTo(10);
+        assertThat(settings.waitIncrementSeconds()).isEqualTo(900);
+        assertThat(settings.maxFailureWaitSeconds()).isEqualTo(900);
+        assertThat(settings.revokeRefreshToken()).isTrue();
+        assertThat(settings.refreshTokenMaxReuse()).isZero();
     }
 
     @Test

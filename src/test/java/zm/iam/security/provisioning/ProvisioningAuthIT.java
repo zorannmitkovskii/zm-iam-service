@@ -93,6 +93,16 @@ class ProvisioningAuthIT {
     }
 
     @Test
+    @DisplayName("IVA-9.4 — an empty header, which a backend with no token configured sends → 401")
+    void blankHeaderIs401() throws Exception {
+        mockMvc.perform(post("/provisioning/manifests")
+                        .header(ProvisioningAuthenticationFilter.HEADER, "")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_BODY))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("AC 1 — wrong token → 401")
     void wrongTokenIs401() throws Exception {
         mockMvc.perform(post("/provisioning/manifests")

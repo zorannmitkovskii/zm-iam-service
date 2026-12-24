@@ -57,6 +57,17 @@ public class RealmReconciler {
         if (s.verifyEmail() != null)           target.setVerifyEmail(s.verifyEmail());
         if (s.ssoSessionIdleTimeoutSeconds() != null) target.setSsoSessionIdleTimeout(s.ssoSessionIdleTimeoutSeconds());
         if (s.ssoSessionMaxLifespanSeconds() != null) target.setSsoSessionMaxLifespan(s.ssoSessionMaxLifespanSeconds());
+        if (s.bruteForceProtected() != null) {
+            target.setBruteForceProtected(s.bruteForceProtected());
+            // A lock is always temporary: a permanent one lets anybody shut an
+            // owner out of their account for good with ten wrong passwords.
+            if (s.bruteForceProtected()) target.setPermanentLockout(false);
+        }
+        if (s.failureFactor() != null)         target.setFailureFactor(s.failureFactor());
+        if (s.waitIncrementSeconds() != null)  target.setWaitIncrementSeconds(s.waitIncrementSeconds());
+        if (s.maxFailureWaitSeconds() != null) target.setMaxFailureWaitSeconds(s.maxFailureWaitSeconds());
+        if (s.revokeRefreshToken() != null)    target.setRevokeRefreshToken(s.revokeRefreshToken());
+        if (s.refreshTokenMaxReuse() != null)  target.setRefreshTokenMaxReuse(s.refreshTokenMaxReuse());
     }
 
     private static List<String> diffSettings(RealmRepresentation existing, RealmSettings decl) {
@@ -79,6 +90,20 @@ public class RealmReconciler {
         if (decl.ssoSessionMaxLifespanSeconds() != null
                 && !decl.ssoSessionMaxLifespanSeconds().equals(existing.getSsoSessionMaxLifespan()))
             diffs.add("ssoSessionMaxLifespan");
+        if (decl.bruteForceProtected() != null && !decl.bruteForceProtected().equals(existing.isBruteForceProtected()))
+            diffs.add("bruteForceProtected");
+        if (Boolean.TRUE.equals(decl.bruteForceProtected()) && Boolean.TRUE.equals(existing.isPermanentLockout()))
+            diffs.add("permanentLockout");
+        if (decl.failureFactor() != null && !decl.failureFactor().equals(existing.getFailureFactor()))
+            diffs.add("failureFactor");
+        if (decl.waitIncrementSeconds() != null && !decl.waitIncrementSeconds().equals(existing.getWaitIncrementSeconds()))
+            diffs.add("waitIncrementSeconds");
+        if (decl.maxFailureWaitSeconds() != null && !decl.maxFailureWaitSeconds().equals(existing.getMaxFailureWaitSeconds()))
+            diffs.add("maxFailureWaitSeconds");
+        if (decl.revokeRefreshToken() != null && !decl.revokeRefreshToken().equals(existing.getRevokeRefreshToken()))
+            diffs.add("revokeRefreshToken");
+        if (decl.refreshTokenMaxReuse() != null && !decl.refreshTokenMaxReuse().equals(existing.getRefreshTokenMaxReuse()))
+            diffs.add("refreshTokenMaxReuse");
         return diffs;
     }
 }

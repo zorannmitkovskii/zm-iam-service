@@ -120,8 +120,10 @@ public class GlobalExceptionHandler {
     // don't leak internals to the client.
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<ApiError>> handleUnexpected(Exception ex) {
+        // The exception's own message stays in the log: it can name classes,
+        // SQL or hosts, and the caller has no use for it.
         log.error("Unexpected error", ex);
-        return build(ErrorCode.INTERNAL_SERVER_ERROR, "Unexpected internal error", ex.getMessage());
+        return build(ErrorCode.INTERNAL_SERVER_ERROR, "Unexpected internal error");
     }
 
     private ResponseEntity<ApiResponse<ApiError>> build(ErrorCode code, String message) {

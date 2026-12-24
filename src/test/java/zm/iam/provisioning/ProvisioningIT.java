@@ -6,6 +6,7 @@ import zm.iam.provisioning.dto.ClientDeclaration;
 import zm.iam.provisioning.dto.ClientType;
 import zm.iam.provisioning.dto.ProtocolMapperDeclaration;
 import zm.iam.provisioning.dto.RealmDeclaration;
+import zm.iam.provisioning.dto.RealmSettings;
 import zm.iam.provisioning.dto.ServiceProvisioningManifest;
 import zm.iam.provisioning.persistence.AppliedManifestRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -50,7 +51,8 @@ public class ProvisioningIT {
     private static final String ADMIN_SERVICE_SECRET    = "it-secret";
 
     static final KeycloakContainer KEYCLOAK =
-            new KeycloakContainer("quay.io/keycloak/keycloak:26.2.4");
+            new KeycloakContainer("quay.io/keycloak/keycloak:26.2.4")
+                    .withStartupTimeout(java.time.Duration.ofMinutes(5)); // a busy machine needs more than two
 
     static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("postgres:16-alpine")
@@ -182,6 +184,41 @@ public class ProvisioningIT {
                 .anyMatch(c -> "protocolMapper".equals(c.resource())
                         && "DELETED".equals(c.action())
                         && c.name().endsWith("/eventIds"));
+    }
+
+    @Test
+    @DisplayName("Brute-force protection and refresh-token rotation reach a realm that already exists (IVA-3.2, IVA-14.1)")
+    void protectionSettingsAreWrittenToAnExistingRealm() {
+        service.apply(protectionManifest(1, null));
+        try (Keycloak admin = session.client()) {
+            RealmRepresentation before = admin.realm("protect-it").toRepresentation();
+            assertThat(before.isBruteForceProtected()).isFalse();
+            assertThat(before.getRevokeRefreshToken()).isFalse();
+        }
+
+        ApplyResult result = service.apply(protectionManifest(2, new RealmSettings(
+                true, null, null, null, null, 604800, 2592000,
+                true, 10, 900, 900, true, 0)));
+
+        assertThat(result.status()).isEqualTo(ApplyResult.Status.APPLIED);
+        try (Keycloak admin = session.client()) {
+            RealmRepresentation realm = admin.realm("protect-it").toRepresentation();
+            assertThat(realm.isBruteForceProtected()).isTrue();
+            assertThat(realm.isPermanentLockout()).isFalse();
+            assertThat(realm.getFailureFactor()).isEqualTo(10);
+            assertThat(realm.getWaitIncrementSeconds()).isEqualTo(900);
+            assertThat(realm.getMaxFailureWaitSeconds()).isEqualTo(900);
+            assertThat(realm.getRevokeRefreshToken()).isTrue();
+            assertThat(realm.getRefreshTokenMaxReuse()).isZero();
+            // The partial update left what it did not name alone.
+            assertThat(realm.isEnabled()).isTrue();
+            assertThat(realm.getSsoSessionIdleTimeout()).isEqualTo(604800);
+        }
+    }
+
+    private static ServiceProvisioningManifest protectionManifest(int version, RealmSettings settings) {
+        return new ServiceProvisioningManifest("protect-svc-it", version, List.of(
+                new RealmDeclaration("protect-it", settings, null, List.of("USER"), null, null)));
     }
 
     private static ServiceProvisioningManifest sampleManifest(int version, String redirectUri, boolean withMapper) {

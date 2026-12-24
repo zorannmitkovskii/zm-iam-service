@@ -9,6 +9,8 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoders;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -156,10 +158,15 @@ public class SecurityConfig {
      * property. Overridable via
      * {@code iam.security.internal.issuer-uri} for tests / private
      * networks where the discovery URL differs from the token issuer.
+     *
+     * <p>{@code iam.security.internal.jwk-set-uri} is for a Keycloak whose
+     * public address, the issuer, cannot be reached from here (the local
+     * docker setup): the keys are read from it, the issuer is still compared.
      */
     @Bean
     public JwtDecoder jwtDecoder(KeycloakProperties keycloak,
-                                 @Value("${iam.security.internal.issuer-uri:#{null}}") String override) {
+                                 @Value("${iam.security.internal.issuer-uri:#{null}}") String override,
+                                 @Value("${iam.security.internal.jwk-set-uri:#{null}}") String jwkSetUri) {
         // SupplierJwtDecoder defers the discovery HTTP call until the
         // first token is validated. Without this, startup would fail
         // in any environment that boots without a reachable Keycloak
@@ -171,7 +178,16 @@ public class SecurityConfig {
                     ? override
                     : keycloak.getBaseUrl().replaceAll("/+$", "")
                             + "/realms/" + keycloak.getZmServicesRealm();
-            return JwtDecoders.fromIssuerLocation(issuer);
+            return internalDecoder(issuer, jwkSetUri);
         });
+    }
+
+    static JwtDecoder internalDecoder(String issuer, String jwkSetUri) {
+        if (jwkSetUri == null || jwkSetUri.isBlank()) {
+            return JwtDecoders.fromIssuerLocation(issuer);
+        }
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(issuer));
+        return decoder;
     }
 }

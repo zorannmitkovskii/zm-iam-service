@@ -158,8 +158,7 @@ public class ProvisioningService {
                 // worth anything if the attribute it maps can be stored at all.
                 // Declared second and mapped first, a token carries an empty
                 // claim and every reader of it looks broken instead.
-                appliedSteps.addAll(userProfileReconciler.reconcile(
-                        realm.name(), realm.userProfileAttributes()));
+                appliedSteps.addAll(userProfileReconciler.reconcile(realm));
 
                 if (realm.clients() != null) {
                     for (ClientDeclaration clientDecl : realm.clients()) {

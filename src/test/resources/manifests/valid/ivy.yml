@@ -8,6 +8,12 @@ realms:
       resetPasswordAllowed: true
       ssoSessionIdleTimeoutSeconds: 604800
       ssoSessionMaxLifespanSeconds: 2592000
+      bruteForceProtected: true
+      failureFactor: 10
+      waitIncrementSeconds: 900
+      maxFailureWaitSeconds: 900
+      revokeRefreshToken: true
+      refreshTokenMaxReuse: 0
     clients:
       - clientId: eventFE
         type: PUBLIC

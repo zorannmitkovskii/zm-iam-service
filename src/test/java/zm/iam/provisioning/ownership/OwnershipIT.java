@@ -37,7 +37,8 @@ class OwnershipIT {
     private static final String ADMIN_SERVICE_SECRET    = "it-secret";
 
     static final KeycloakContainer KEYCLOAK =
-            new KeycloakContainer("quay.io/keycloak/keycloak:26.2.4");
+            new KeycloakContainer("quay.io/keycloak/keycloak:26.2.4")
+                    .withStartupTimeout(java.time.Duration.ofMinutes(5)); // a busy machine needs more than two
 
     static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>("postgres:16-alpine")

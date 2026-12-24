@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -18,7 +19,14 @@ import java.util.Optional;
  * {@code consumed_at} is set and no further verifications succeed.
  * Wrong attempts increment {@code attempts}; after
  * {@value #MAX_ATTEMPTS} the code is treated as invalid regardless of
- * the plaintext — the user must request a fresh one.
+ * the plaintext — the user must request a fresh one. The row is read
+ * {@code FOR UPDATE}, so tries made in parallel are counted one after another
+ * and can never add up to more than {@value #MAX_ATTEMPTS} guesses.
+ *
+ * <p>An address gets at most {@value #MAX_CODES_PER_HOUR} codes an hour and
+ * {@value #MAX_CODES_PER_DAY} a day per purpose ({@link #mayIssue}): each
+ * new code is five more guesses, so the number of codes is what bounds
+ * guessing. E-mail addresses are compared in lower case throughout.
  */
 @Slf4j
 @Service
@@ -30,6 +38,10 @@ public class VerificationCodeService {
     /** How many wrong entries before a code is locked. */
     public static final int MAX_ATTEMPTS = 5;
 
+    /** Codes one address may be sent per purpose in an hour, and in a day. */
+    public static final int MAX_CODES_PER_HOUR = 5;
+    public static final int MAX_CODES_PER_DAY = 10;
+
     private static final SecureRandom RNG = new SecureRandom();
 
     private final VerificationCodeRepository repository;
@@ -37,6 +49,19 @@ public class VerificationCodeService {
 
     public VerificationCodeService(VerificationCodeRepository repository) {
         this.repository = repository;
+    }
+
+    /**
+     * Whether this address may be sent one more code now. Counted from the
+     * stored codes, so the caps hold across restarts and instances. The
+     * caller answers the person the same either way and simply sends nothing.
+     */
+    @Transactional(readOnly = true)
+    public boolean mayIssue(String email, VerificationPurpose purpose) {
+        String address = normalise(email);
+        OffsetDateTime now = OffsetDateTime.now();
+        return repository.countByEmailAndPurposeAndCreatedAtAfter(address, purpose, now.minusHours(1)) < MAX_CODES_PER_HOUR
+                && repository.countByEmailAndPurposeAndCreatedAtAfter(address, purpose, now.minusDays(1)) < MAX_CODES_PER_DAY;
     }
 
     /** Generate + persist a new code. Returns the PLAINTEXT (only the
@@ -50,7 +75,7 @@ public class VerificationCodeService {
                 .codeHash(argon2.encode(plaintext))
                 .purpose(purpose)
                 .realm(realm)
-                .email(email)
+                .email(normalise(email))
                 .attempts(0)
                 .expiresAt(now.plusMinutes(CODE_TTL_MINUTES))
                 .createdAt(now)
@@ -68,7 +93,7 @@ public class VerificationCodeService {
     @Transactional
     public VerifyOutcome verify(String email, VerificationPurpose purpose, String plaintextCode) {
         Optional<VerificationCode> maybe = repository
-                .findFirstByEmailAndPurposeAndConsumedAtIsNullOrderByCreatedAtDesc(email, purpose);
+                .findFirstByEmailAndPurposeAndConsumedAtIsNullOrderByCreatedAtDesc(normalise(email), purpose);
         if (maybe.isEmpty()) return VerifyOutcome.NOT_FOUND;
 
         VerificationCode row = maybe.get();
@@ -88,6 +113,10 @@ public class VerificationCodeService {
         repository.save(row);
         log.info("[VerificationCode] Consumed {} code for email={}", purpose, email);
         return VerifyOutcome.OK;
+    }
+
+    private static String normalise(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
 
     /** 6 digits, cryptographically random, zero-padded. */

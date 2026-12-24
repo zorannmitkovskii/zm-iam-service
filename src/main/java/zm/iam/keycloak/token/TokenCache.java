@@ -111,6 +111,13 @@ public class TokenCache {
         }
     }
 
+    /** Forgets the cached token, so the next caller fetches a new one. Needed
+     *  when the client's own rights changed: a token carries the roles it was
+     *  issued with. */
+    public void invalidate() {
+        current = null;
+    }
+
     private boolean isExpiringSoon(CachedToken token) {
         return Instant.now(clock).plusSeconds(refreshLeadSeconds).isAfter(token.expiresAt);
     }

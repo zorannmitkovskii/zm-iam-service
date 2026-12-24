@@ -170,6 +170,33 @@ class ManifestValidationTest {
         assertThat(validator.validate(withSettings(new RealmSettings(null, null, null, null, null, 604800, null)))).isEmpty();
     }
 
+    @Test
+    @DisplayName("Brute-force numbers must be positive, reuse count not negative")
+    void protectionNumbersMustBeSane() {
+        var m = withSettings(new RealmSettings(null, null, null, null, null, null, null,
+                true, 0, -1, 0, true, -1));
+        assertThat(paths(validator.validate(m)))
+                .anyMatch(p -> p.contains("failureFactor"))
+                .anyMatch(p -> p.contains("waitIncrementSeconds"))
+                .anyMatch(p -> p.contains("maxFailureWaitSeconds"))
+                .anyMatch(p -> p.contains("refreshTokenMaxReuse"));
+    }
+
+    @Test
+    @DisplayName("The first lock cannot be longer than the longest lock")
+    void waitIncrementMustNotExceedMax() {
+        var m = withSettings(new RealmSettings(null, null, null, null, null, null, null,
+                true, 10, 1800, 900, null, null));
+        assertThat(paths(validator.validate(m))).anyMatch(p -> p.contains("waitIncrementWithinMax"));
+    }
+
+    @Test
+    @DisplayName("Ivy's protection settings pass, and refreshTokenMaxReuse may be 0")
+    void validProtectionPasses() {
+        assertThat(validator.validate(withSettings(new RealmSettings(null, null, null, null, null, null, null,
+                true, 10, 900, 900, true, 0)))).isEmpty();
+    }
+
     // ── helpers ──────────────────────────────────────────────────
 
     private static ServiceProvisioningManifest withSettings(RealmSettings settings) {

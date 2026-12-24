@@ -36,6 +36,7 @@ class ResendVerificationTest {
     void setUp() {
         keycloak = mock(KeycloakAdminApi.class);
         codes = mock(VerificationCodeService.class);
+        when(codes.mayIssue(anyString(), any())).thenReturn(true);
         notifications = mock(AuthNotificationGateway.class);
         service = new PublicAuthService(keycloak, codes, notifications,
                 mock(KeycloakTokenClient.class), mock(AuditService.class));

@@ -23,6 +23,12 @@ RUN apk add --no-cache curl
 
 COPY --from=builder /workspace/target/*.jar /app/app.jar
 
+# Not root: whoever breaks into the application does not own the container.
+# The service writes no files of its own (database, Keycloak and Kafka only);
+# the jar stays owned by root and readable, /tmp stays writable for the JVM.
+RUN addgroup -S iam && adduser -S -G iam iam
+USER iam
+
 EXPOSE 8383
 
 # Container healthcheck: hits Spring Boot Actuator's liveness probe. Non-200

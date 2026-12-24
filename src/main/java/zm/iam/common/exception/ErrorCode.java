@@ -24,6 +24,7 @@ public enum ErrorCode {
 
     // Not found / conflict
     RESOURCE_NOT_FOUND     (ErrorCategory.NOT_FOUND,     HttpStatus.NOT_FOUND,   "RESOURCE_NOT_FOUND"),
+    USER_NOT_FOUND         (ErrorCategory.NOT_FOUND,     HttpStatus.NOT_FOUND,   "USER_NOT_FOUND"),
     DUPLICATE_RESOURCE     (ErrorCategory.CONFLICT,      HttpStatus.CONFLICT,    "DUPLICATE_RESOURCE"),
 
     // Business
